@@ -5,15 +5,18 @@ const crypto = require('crypto');
 const multer = require('multer');
 const { config } = require('./config');
 const { HttpError } = require('./lib');
+const storage = require('./storage');
+const db = require('./db');
 
 /**
- * Upload safety:
- *  - Only real JPEG / PNG / GIF / WebP images are accepted. The type is detected from the
- *    file's leading bytes ("magic numbers"), NOT from the filename or the browser-supplied MIME type.
- *  - The stored filename is random and its extension comes from the detected type, so a file
- *    called "evil.html" or "photo.jpg.php" can never be stored or served under a dangerous name.
+ * Upload safety (unchanged from the original project):
+ *  - Only real JPEG / PNG / GIF / WebP images are accepted. The type is detected from the file's leading
+ *    bytes ("magic numbers"), NOT from the filename or the browser-supplied MIME type.
+ *  - The stored filename is random and its extension comes from the detected type, so a file called
+ *    "evil.html" or "photo.jpg.php" can never be stored or served under a dangerous name.
  *  - SVG is deliberately NOT allowed (it can contain scripts).
- *  - Files are written to UPLOAD_DIR, which must be on a Render Persistent Disk in production.
+ *
+ * What changed: files are now saved to Supabase Storage (permanent) instead of the server's disk.
  */
 function detect(buf) {
   if (buf.length < 12) return null;
@@ -25,10 +28,7 @@ function detect(buf) {
   return null;
 }
 
-/**
- * Audio / video detection (again from the file's leading bytes, never the filename).
- * Returns { ext, mime, kind: 'audio'|'video'|'both' } or null.
- */
+/** Audio / video detection (again from the file's leading bytes, never the filename). */
 function detectMedia(b) {
   if (b.length < 12) return null;
   const s4 = b.slice(4, 8).toString('latin1');
@@ -49,17 +49,21 @@ function detectMedia(b) {
   return null;
 }
 
-// Media files can be large, so they are streamed to disk (not held in memory), then verified and renamed.
+const safeOriginalName = (n) => path.basename(n || '').replace(/[^\w.\- ]+/g, '_').slice(0, 120);
+const randomName = (ext) => crypto.randomBytes(12).toString('hex') + ext;
+
+// Big audio/video files are streamed to a TEMPORARY file (not held in memory) while they are checked.
+// Render's local disk is fine for this: the temp file is deleted as soon as the upload finishes.
 const mediaUpload = multer({
   storage: multer.diskStorage({
-    destination: (req, file, cb) => { fs.mkdirSync(config.uploadDir, { recursive: true }); cb(null, config.uploadDir); },
+    destination: (req, file, cb) => { fs.mkdirSync(config.tmpDir, { recursive: true }); cb(null, config.tmpDir); },
     filename: (req, file, cb) => cb(null, 'tmp-' + crypto.randomBytes(8).toString('hex') + '.part'),
   }),
   limits: { fileSize: config.maxMediaMB * 1024 * 1024, files: 1 },
 });
 
-/** Validates an already-streamed temp file, renames it to a random safe name, or deletes it. */
-function saveMedia(file, kind) {
+/** Validates a streamed temp file, sends it to permanent storage, always deletes the temp file. */
+async function saveMedia(file, kind) {
   const tmpPath = file.path;
   try {
     const fd = fs.openSync(tmpPath, 'r'); const head = Buffer.alloc(16); fs.readSync(fd, head, 0, 16, 0); fs.closeSync(fd);
@@ -70,11 +74,10 @@ function saveMedia(file, kind) {
         ? `"${file.originalname}" is not a supported audio file. Use MP3, M4A, WAV, OGG or AAC.`
         : `"${file.originalname}" is not a supported video file. Use MP4, WebM or MOV.`);
     }
-    const name = crypto.randomBytes(12).toString('hex') + type.ext;
-    fs.renameSync(tmpPath, path.join(config.uploadDir, name));
-    const safeOriginal = path.basename(file.originalname || '').replace(/[^\w.\- ]+/g, '_').slice(0, 120);
-    return { url: '/uploads/' + name, stored_name: name, file_name: safeOriginal, mime_type: type.mime, size_bytes: file.size };
-  } catch (e) { fs.rmSync(tmpPath, { force: true }); throw e; }
+    const name = randomName(type.ext);
+    const saved = await storage.put(name, fs.readFileSync(tmpPath), type.mime);
+    return { url: saved.url, stored_name: name, file_name: safeOriginalName(file.originalname), mime_type: type.mime, size_bytes: file.size };
+  } finally { fs.rmSync(tmpPath, { force: true }); }
 }
 
 const upload = multer({
@@ -82,21 +85,45 @@ const upload = multer({
   limits: { fileSize: config.maxUploadMB * 1024 * 1024, files: 20 },
 });
 
-function saveImage(file) {
+/** Checks an uploaded image (without saving it). Throws HttpError(400) if it is not a real image. */
+function checkImage(file) {
   const type = detect(file.buffer);
   if (!type) throw new HttpError(400, `"${file.originalname}" is not a supported image. Upload a JPG, PNG, GIF or WebP file.`);
-  fs.mkdirSync(config.uploadDir, { recursive: true });
-  const name = crypto.randomBytes(12).toString('hex') + type.ext;
-  fs.writeFileSync(path.join(config.uploadDir, name), file.buffer, { flag: 'wx', mode: 0o644 });
-  const safeOriginal = path.basename(file.originalname || '').replace(/[^\w.\- ]+/g, '_').slice(0, 120);
-  return { url: '/uploads/' + name, stored_name: name, file_name: safeOriginal, mime_type: type.mime, size_bytes: file.size };
+  return type;
 }
 
-/** Removes a previously uploaded file. Refuses anything that is not one of our own generated names. */
-function removeUploaded(url) {
-  const m = /^\/uploads\/([a-f0-9]{24}\.(?:jpg|png|gif|webp|mp4|m4a|mov|webm|ogg|wav|mp3|aac))$/.exec(url || '');
-  if (!m) return false;
-  try { fs.unlinkSync(path.join(config.uploadDir, m[1])); return true; } catch { return false; }
+async function saveImage(file, checked) {
+  const type = checked || checkImage(file);
+  const name = randomName(type.ext);
+  const saved = await storage.put(name, file.buffer, type.mime);
+  return { url: saved.url, stored_name: name, file_name: safeOriginalName(file.originalname), mime_type: type.mime, size_bytes: file.size };
+}
+
+// Every place an uploaded file's address can be stored.
+const URL_COLUMNS = [
+  ['sermons', 'thumbnail_url'], ['sermons', 'video_url'], ['sermons', 'audio_url'],
+  ['events', 'image_url'], ['ministries', 'image_url'], ['leaders', 'image_url'],
+  ['gallery', 'image_url'], ['homepage_content', 'value'],
+];
+
+/** True if any record still points at this file. Table/column names come from the fixed list above. */
+async function isReferenced(url) {
+  for (const [table, col] of URL_COLUMNS) {
+    if (await db.get(`SELECT 1 AS x FROM ${table} WHERE ${col} = $1 LIMIT 1`, [url])) return true;
+  }
+  return false;
+}
+
+/**
+ * Removes a previously uploaded file (new Supabase URL or an old /uploads/ reference) -- but only once
+ * nothing else uses it, so deleting or replacing media can never break another page. Never throws.
+ */
+async function removeUploaded(url) {
+  try {
+    if (!storage.keyFromUrl(url)) return false;
+    if (await isReferenced(url)) return false;
+    return await storage.removeByUrl(url);
+  } catch (e) { console.error('[uploads] cleanup failed:', e.message); return false; }
 }
 
 /** Wraps multer so its errors become friendly JSON errors. */
@@ -104,8 +131,8 @@ function handle(mw) {
   return (req, res, next) => mw(req, res, (err) => {
     if (!err) return next();
     if (err.code === 'LIMIT_FILE_SIZE') {
-      // multer leaves a partial temp file when the limit is hit; clean it up
-      try { for (const f of fs.readdirSync(config.uploadDir)) if (f.startsWith('tmp-') && f.endsWith('.part') && Date.now() - fs.statSync(path.join(config.uploadDir, f)).mtimeMs < 120000) fs.rmSync(path.join(config.uploadDir, f), { force: true }); } catch { /* ignore */ }
+      // clean up any partial temp file left by an oversized upload
+      try { for (const f of fs.readdirSync(config.tmpDir)) if (f.startsWith('tmp-') && f.endsWith('.part') && Date.now() - fs.statSync(path.join(config.tmpDir, f)).mtimeMs < 120000) fs.rmSync(path.join(config.tmpDir, f), { force: true }); } catch { /* ignore */ }
       return next(new HttpError(413, req.originalUrl.includes('/media') ? `That file is too large. The maximum is ${config.maxMediaMB} MB. For longer recordings, upload to YouTube or similar and paste the link instead.` : `That file is too large. The maximum size is ${config.maxUploadMB} MB per image.`));
     }
     if (err.code === 'LIMIT_FILE_COUNT' || err.code === 'LIMIT_UNEXPECTED_FILE') return next(new HttpError(400, 'Too many files, or an unexpected file field.'));
@@ -113,4 +140,4 @@ function handle(mw) {
   });
 }
 
-module.exports = { upload, mediaUpload, saveImage, saveMedia, removeUploaded, handle, detect, detectMedia };
+module.exports = { upload, mediaUpload, checkImage, saveImage, saveMedia, removeUploaded, handle, detect, detectMedia };

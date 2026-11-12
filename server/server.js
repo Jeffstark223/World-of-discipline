@@ -1,15 +1,17 @@
 'use strict';
 const path = require('path');
+require('./async-errors'); // must load before any route is created
 const express = require('express');
 const helmet = require('helmet');
 const cookieParser = require('cookie-parser');
 const { config } = require('./config');
+const db = require('./db');
+const storage = require('./storage');
 const { initialize } = require('./init');
 const { HttpError } = require('./lib');
 const mw = require('./middleware');
 
 function createApp() {
-  const { db } = require('./db');
   const app = express();
   app.disable('x-powered-by');
   // Render (and most hosts) terminate HTTPS at a proxy; needed for correct client IPs + secure cookies.
@@ -59,7 +61,13 @@ function createApp() {
   api.use(mw.loadAdmin);
   api.use(mw.sameOriginWrites);
 
-  api.get('/health', (req, res) => { db.prepare('SELECT 1').get(); res.json({ ok: true }); });
+  // Health check for Render: 200 only when the server can really talk to the database.
+  api.get('/health', async (req, res) => {
+    try { await db.ping(); res.json({ ok: true, database: 'up', storage: storage.mode() }); } catch (e) {
+      console.error('[health] database check failed:', e.message);
+      res.status(503).json({ ok: false, database: 'down' });
+    }
+  });
   api.use('/auth', require('./routes/auth'));
   api.use('/admins', require('./routes/admins'));
   const content = require('./routes/content');
@@ -77,11 +85,19 @@ function createApp() {
   api.use((req, res) => res.status(404).json({ error: 'Not found.' }));
   app.use('/api', api);
 
-  /* ---------- uploaded files (served from the configurable, persistent UPLOAD_DIR) ---------- */
+  /* ---------- uploaded files ----------
+     New uploads live in Supabase Storage and the database holds their full public URL.
+     Older records may still say "/uploads/<name>": those are redirected to the same file in Supabase,
+     so nothing already saved breaks. (In local development the file is served from ./data/uploads.) */
   app.use('/uploads', express.static(config.uploadDir, {
-    index: false, dotfiles: 'deny', fallthrough: false, maxAge: '30d', immutable: true,
+    index: false, dotfiles: 'deny', maxAge: '30d', immutable: true,
     setHeaders: (res) => { res.set('X-Content-Type-Options', 'nosniff'); res.set('Content-Security-Policy', "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'"); },
   }));
+  app.get('/uploads/:name', (req, res) => {
+    if (storage.mode() !== 'supabase' || !storage.OWN_NAME.test(req.params.name)) return res.status(404).type('text').send('Not found');
+    res.set('Cache-Control', 'public, max-age=86400');
+    res.redirect(302, storage.publicUrl(req.params.name));
+  });
 
   /* ---------- admin dashboard + existing public website ---------- */
   const noCacheHtml = (res, file) => { if (file.endsWith('.html') || file.endsWith('.js') || file.endsWith('.css')) res.set('Cache-Control', 'no-cache'); };
@@ -97,27 +113,47 @@ function createApp() {
     if (err.status && err.status >= 400 && err.status < 500 && !err.type) return res.status(err.status).type('text').send(err.status === 404 ? 'Not found' : 'Bad request');
     if (err.type === 'entity.too.large') return res.status(413).json({ error: 'That request is too large.' });
     if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'The request could not be read (invalid JSON).' });
-    if (err.code === 'SQLITE_CONSTRAINT_UNIQUE') return res.status(409).json({ error: 'That value already exists.' });
-    console.error('[error]', req.method, req.originalUrl, err);
+    if (err.code === '23505') return res.status(409).json({ error: 'That value already exists.' });
+    if (typeof err.code === 'string' && /^22/.test(err.code)) return res.status(400).json({ error: 'One of the values sent is not valid.' });
+    if (err.code === 'WOD_STORAGE') { console.error('[storage]', err.message); return res.status(502).json({ error: 'The file could not be saved to storage. Please try again in a moment.' }); }
+    if (['ECONNREFUSED', 'ETIMEDOUT', 'ENOTFOUND', 'ECONNRESET'].includes(err.code) || /^(08|53|57P)/.test(String(err.code))) {
+      console.error('[db]', req.method, req.originalUrl, err.message);
+      return res.status(503).json({ error: 'The database is temporarily unavailable. Please try again in a moment.' });
+    }
+    console.error('[error]', req.method, req.originalUrl, config.isProd ? err.message : err);
     res.status(500).json({ error: 'Something went wrong on the server. Please try again.' });
   });
   return app;
 }
 
-function start() {
-  initialize();
-  mw.purgeExpiredSessions();
+async function start() {
+  try {
+    const { initialize } = require('./init');
+    await initialize();
+  } catch (e) {
+    console.error('\n==================== WOD SERVER COULD NOT START ====================');
+    console.error(e.message);
+    console.error('====================================================================\n');
+    process.exit(1);
+  }
+  await mw.purgeExpiredSessions();
   setInterval(mw.purgeExpiredSessions, 60 * 60 * 1000).unref();
   const app = createApp();
-  const server = app.listen(config.port, () => {
+  // process.env.PORT is set by Render; 0.0.0.0 makes the server reachable from outside the container.
+  const server = app.listen(config.port, config.host, () => {
     console.log(`\nWOD website : http://localhost:${config.port}/`);
     console.log(`Admin       : http://localhost:${config.port}/admin/\n`);
   });
-  const shutdown = () => server.close(() => { require('./db').close(); process.exit(0); });
+  let closing = false;
+  const shutdown = () => {
+    if (closing) return; closing = true;
+    server.close(async () => { await db.close(); process.exit(0); });
+    setTimeout(() => process.exit(0), 8000).unref();
+  };
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
   return server;
 }
 
-if (require.main === module) start();
+if (require.main === module) start().catch((e) => { console.error(e); process.exit(1); });
 module.exports = { createApp, start };

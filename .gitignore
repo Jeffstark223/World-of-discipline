@@ -2,7 +2,7 @@ node_modules/
 .env
 .env.*
 !.env.example
-# database + uploads + backups are DATA, not code
+# local data, uploads and backups are DATA, not code
 data/
 backups/
 *.db

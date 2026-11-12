@@ -4,9 +4,9 @@
  * core values, leaders, giving details and contact info. NO sermons, events or ministries are seeded. Nothing is invented; where the site has no information the
  * field is left empty and can be filled in from the dashboard.
  *
- * Seeding runs once (tracked in meta.seeded_v1) so admin edits are never overwritten.
+ * Seeding runs once (tracked in meta.seeded_v1; data migrated from SQLite carries this marker too) so admin edits are never overwritten.
  */
-const { db } = require('./db');
+const db = require('./db');
 
 const homepage = {
   // Hero: the existing site has the hero text commented out, so it starts empty (video only).
@@ -98,35 +98,32 @@ const settings = {
   service_times: 'Midweek: 9:00 PM\nQuestions and Answers - 8:30PM\nSunsum - 9:00PM',
 };
 
-function seed() {
-  const d = db;
-  const done = d.prepare("SELECT value FROM meta WHERE key='seeded_v1'").get();
-  if (done) return false;
+async function seed() {
+  return db.tx(async (d) => {
+    await d.run('SELECT pg_advisory_xact_lock(7311002)'); // two servers starting at once can't both seed
+    if (await d.get("SELECT 1 AS x FROM meta WHERE key = 'seeded_v1'")) return false;
 
-  const tx = d.transaction(() => {
-    const kv = (table, obj) => {
-      const st = d.prepare(`INSERT OR IGNORE INTO ${table} (key, value) VALUES (?, ?)`);
-      for (const [k, v] of Object.entries(obj)) st.run(k, v);
+    const kv = async (table, obj) => {
+      for (const [k, v] of Object.entries(obj)) await d.run(`INSERT INTO ${table} (key, value) VALUES ($1,$2) ON CONFLICT (key) DO NOTHING`, [k, v]);
     };
-    kv('homepage_content', homepage);
-    kv('giving_settings', giving);
-    kv('site_settings', settings);
+    await kv('homepage_content', homepage);
+    await kv('giving_settings', giving);
+    await kv('site_settings', settings);
 
-    const ps = d.prepare('INSERT INTO vision_pillars (section, icon, title, description, display_order) VALUES (?,?,?,?,?)');
     const counters = {};
     for (const [section, icon, title, desc] of pillars) {
       counters[section] = (counters[section] || 0) + 1;
-      ps.run(section, icon, title, desc, counters[section]);
+      await d.run('INSERT INTO vision_pillars (section, icon, title, description, display_order) VALUES ($1,$2,$3,$4,$5)', [section, icon, title, desc, counters[section]]);
     }
-    const ls = d.prepare('INSERT INTO leaders (name, position, image_url, bio, display_order) VALUES (?,?,?,?,?)');
-    leaders.forEach((l, i) => ls.run(l[0], l[1], l[2], l[3], i + 1));
-    const sl = d.prepare('INSERT OR IGNORE INTO social_links (platform, url) VALUES (?, ?)');
-    ['facebook', 'instagram', 'youtube', 'x'].forEach((p) => sl.run(p, ''));
+    for (let i = 0; i < leaders.length; i++) {
+      const l = leaders[i];
+      await d.run('INSERT INTO leaders (name, position, image_url, bio, display_order) VALUES ($1,$2,$3,$4,$5)', [l[0], l[1], l[2], l[3], i + 1]);
+    }
+    for (const p of ['facebook', 'instagram', 'youtube', 'x']) await d.run("INSERT INTO social_links (platform, url) VALUES ($1,'') ON CONFLICT (platform) DO NOTHING", [p]);
 
-    d.prepare("INSERT INTO meta (key, value) VALUES ('seeded_v1', datetime('now'))").run();
+    await d.run("INSERT INTO meta (key, value) VALUES ('seeded_v1', now()::text)");
+    return true;
   });
-  tx();
-  return true;
 }
 
 module.exports = { seed, homepageKeys: Object.keys(homepage), givingKeys: Object.keys(giving), settingKeys: Object.keys(settings) };

@@ -1,61 +1,58 @@
 'use strict';
 const crypto = require('crypto');
 const rateLimit = require('express-rate-limit');
-const { db } = require('./db');
+const db = require('./db');
 const { config } = require('./config');
 const { HttpError } = require('./lib');
 
 const COOKIE = 'wod_sid';
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
-const sqlTime = (d) => d.toISOString().slice(0, 19).replace('T', ' ');
 const clientIp = (req) => (req.ip || '').replace(/^::ffff:/, '');
 
 /* ------------------------------ sessions ------------------------------ */
-function createSession(adminId, req, res) {
+// The browser only ever holds a random token in an HttpOnly cookie. The database stores just its SHA-256
+// hash, so even someone who could read the database could not sign in as an administrator.
+async function createSession(adminId, req, res) {
   const token = crypto.randomBytes(32).toString('base64url');
   const expires = new Date(Date.now() + config.sessionHours * 3600 * 1000);
-  db.prepare('INSERT INTO sessions (id, admin_id, expires_at, ip, user_agent) VALUES (?,?,?,?,?)')
-    .run(sha(token), adminId, sqlTime(expires), clientIp(req), String(req.get('user-agent') || '').slice(0, 300));
+  await db.run('INSERT INTO sessions (id, admin_id, expires_at, ip, user_agent) VALUES ($1,$2,$3,$4,$5)',
+    [sha(token), adminId, expires, clientIp(req), String(req.get('user-agent') || '').slice(0, 300)]);
   setCookie(res, token, expires);
   return token;
 }
 
+const cookieFlags = () => ({ httpOnly: true, sameSite: 'strict', secure: config.prodLike, path: '/' });
+
 function setCookie(res, token, expires) {
-  res.cookie(COOKIE, token, {
-    httpOnly: true,
-    sameSite: 'strict',
-    secure: config.isProd,
-    path: '/',
-    expires,
-  });
+  res.cookie(COOKIE, token, { ...cookieFlags(), expires });
 }
 
-function destroySession(req, res) {
+async function destroySession(req, res) {
   const token = req.cookies && req.cookies[COOKIE];
-  if (token) db.prepare('DELETE FROM sessions WHERE id = ?').run(sha(token));
-  res.clearCookie(COOKIE, { path: '/', httpOnly: true, sameSite: 'strict', secure: config.isProd });
+  if (token && typeof token === 'string' && token.length < 100) await db.run('DELETE FROM sessions WHERE id = $1', [sha(token)]);
+  res.clearCookie(COOKIE, cookieFlags());
 }
 
-function purgeExpiredSessions() {
-  db.prepare("DELETE FROM sessions WHERE expires_at <= datetime('now')").run();
+async function purgeExpiredSessions() {
+  try { await db.run('DELETE FROM sessions WHERE expires_at <= now()'); } catch (e) { console.error('[sessions] cleanup failed:', e.message); }
 }
 
 /** Loads req.admin (or null) from the session cookie. Sliding expiration. */
-function loadAdmin(req, res, next) {
+async function loadAdmin(req, res, next) {
   req.admin = null;
   const token = req.cookies && req.cookies[COOKIE];
   if (token && typeof token === 'string' && token.length < 100) {
-    const row = db.prepare(`
+    const row = await db.get(`
       SELECT s.id AS sid, s.expires_at, a.id, a.name, a.email, a.role, a.is_active
       FROM sessions s JOIN admins a ON a.id = s.admin_id
-      WHERE s.id = ? AND s.expires_at > datetime('now')`).get(sha(token));
+      WHERE s.id = $1 AND s.expires_at > now()`, [sha(token)]);
     if (row && row.is_active) {
       req.admin = { id: row.id, name: row.name, email: row.email, role: row.role, sid: row.sid };
       // slide the expiry forward once less than half the lifetime remains
       const remaining = Date.parse(row.expires_at.replace(' ', 'T') + 'Z') - Date.now();
       if (remaining < (config.sessionHours * 3600 * 1000) / 2) {
         const expires = new Date(Date.now() + config.sessionHours * 3600 * 1000);
-        db.prepare('UPDATE sessions SET expires_at = ? WHERE id = ?').run(sqlTime(expires), row.sid);
+        await db.run('UPDATE sessions SET expires_at = $1 WHERE id = $2', [expires, row.sid]);
         setCookie(res, token, expires);
       }
     }
@@ -100,11 +97,14 @@ const apiLimiter = rateLimit({
 });
 
 /* ------------------------------ activity log ------------------------------ */
-function logActivity(req, action, resource = '', resourceId = '', details = '') {
+// A failure to write the audit entry must not make a change the admin already saved look like an error.
+async function logActivity(req, action, resource = '', resourceId = '', details = '') {
   const a = req.admin || {};
-  db.prepare(`INSERT INTO activity_logs (admin_id, admin_name, admin_email, action, resource, resource_id, details, ip)
-              VALUES (?,?,?,?,?,?,?,?)`)
-    .run(a.id || null, a.name || '', a.email || req.loggedEmail || '', action, resource, String(resourceId ?? ''), String(details).slice(0, 500), clientIp(req));
+  try {
+    await db.run(`INSERT INTO activity_logs (admin_id, admin_name, admin_email, action, resource, resource_id, details, ip)
+                  VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+    [a.id || null, a.name || '', a.email || req.loggedEmail || '', action, resource, String(resourceId ?? ''), String(details).slice(0, 500), clientIp(req)]);
+  } catch (e) { console.error('[activity] could not record "' + action + '":', e.message); }
 }
 
 module.exports = {

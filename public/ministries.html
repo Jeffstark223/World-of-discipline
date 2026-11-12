@@ -323,19 +323,19 @@
   @media (max-width: 860px) { #navbar.scrolled .nav-pill { width: min(140px, 92vw); } }
   @media (prefers-reduced-motion: reduce) { .nav-pill, .nav-logo, .nav-logo-text, .nav-links, .nav-logo img { transition: none !important; } }
 </style>
+<link rel="stylesheet" href="nav.css" />
 </head>
-<body>
+<body data-nav="light">
 
 <!-- Mobile Menu -->
 <div class="mobile-menu" id="mobileMenu" role="dialog" aria-modal="true" aria-label="Navigation">
-  <span class="mobile-menu-close" id="mobileClose" aria-label="Close">✕</span>
-  <a href="index.html" onclick="closeMobile()">Home</a>
-  <a href="about.html"      onclick="closeMobile()">About</a>
-  <a href="sermons.html"    onclick="closeMobile()">Sermons</a>
-  <a href="events.html"     onclick="closeMobile()">Events</a>
-  <a href="ministries.html" onclick="closeMobile()">Ministries</a>
-  <a href="leadership.html" onclick="closeMobile()">Leadership</a>
-  <a href="contact.html"    onclick="closeMobile()">Contact</a>
+  <a href="index.html">Home</a>
+  <a href="about.html"     >About</a>
+  <a href="sermons.html"   >Sermons</a>
+  <a href="events.html"    >Events</a>
+  <a href="ministries.html">Ministries</a>
+  <a href="leadership.html">Leadership</a>
+  <a href="contact.html"   >Contact</a>
 </div>
 
 <!-- Navbar - Exact copy from your homepage -->
@@ -358,7 +358,7 @@
     </ul>
     <div class="nav-cta">
       <a href="contact.html" class="btn btn-gold">Join Us</a>
-      <button class="hamburger" id="hamburger" aria-label="Open menu" aria-expanded="false">
+      <button class="hamburger" id="hamburger" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="mobileMenu">
         <span></span><span></span><span></span>
       </button>
     </div>
@@ -499,18 +499,6 @@ window.addEventListener('scroll', () => {
   document.getElementById('btt').classList.toggle('show', window.scrollY > 500);
 }, { passive: true });
 
-// Mobile menu
-const hamburger = document.getElementById('hamburger');
-const mobileMenu = document.getElementById('mobileMenu');
-const mobileClose = document.getElementById('mobileClose');
-
-function openMobile() { mobileMenu.classList.add('open'); hamburger.classList.add('open'); hamburger.setAttribute('aria-expanded','true'); document.body.style.overflow='hidden'; }
-function closeMobile() { mobileMenu.classList.remove('open'); hamburger.classList.remove('open'); hamburger.setAttribute('aria-expanded','false'); document.body.style.overflow=''; }
-
-hamburger.addEventListener('click', () => hamburger.classList.contains('open') ? closeMobile() : openMobile());
-mobileClose.addEventListener('click', closeMobile);
-document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMobile(); });
-
 // Scroll reveal
 const reveals = document.querySelectorAll('.reveal');
 const observer = new IntersectionObserver((entries) => {
@@ -525,5 +513,6 @@ const observer = new IntersectionObserver((entries) => {
 reveals.forEach(el => observer.observe(el));
 </script>
 <script src="cms.js" defer></script>
+<script src="nav.js" defer></script>
 </body>
 </html>

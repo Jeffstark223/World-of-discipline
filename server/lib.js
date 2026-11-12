@@ -113,6 +113,18 @@ const strongPassword = (pw, email = '') => {
   return null;
 };
 
+// Pattern for ILIKE ... ESCAPE '\' : the search text with % and _ made literal, wrapped in %...%
 const like = (s) => '%' + String(s).replace(/[\\%_]/g, (c) => '\\' + c) + '%';
 
-module.exports = { HttpError, validate, cleanStr, checkUrl, esc, strongPassword, like, isDate };
+/**
+ * Safe database id from a URL/body value. PostgreSQL integer ids are 32-bit; anything that is not a
+ * whole number in range (e.g. "abc", "1e99", "-5") returns null so routes answer 404 instead of crashing.
+ */
+const toId = (v) => {
+  if (typeof v === 'number') return Number.isSafeInteger(v) && v > 0 && v <= 2147483647 ? v : null;
+  if (typeof v !== 'string' || !/^\d{1,10}$/.test(v)) return null;
+  const n = Number(v);
+  return n > 0 && n <= 2147483647 ? n : null;
+};
+
+module.exports = { HttpError, validate, cleanStr, checkUrl, esc, strongPassword, like, isDate, toId };

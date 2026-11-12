@@ -1,25 +1,33 @@
 'use strict';
-const fs = require('fs');
-const { config, assertStorageSafe } = require('./config');
-const database = require('./db');
+const { config, configProblems } = require('./config');
+const db = require('./db');
+const storage = require('./storage');
 const { seed } = require('./seed');
 
-/** Verifies storage, creates folders + database + tables if missing, seeds first-run content. */
-function initialize({ quiet = false } = {}) {
-  const storage = assertStorageSafe(); // exits the process on Render if storage is not persistent (unless acknowledged)
-  fs.mkdirSync(config.uploadDir, { recursive: true });
-  const existed = fs.existsSync(config.databasePath);
-  database.open();
-  const seeded = seed();
-  if (!quiet) {
-    console.log(`Database : ${config.databasePath} ${existed ? '(existing)' : '(created)'}`);
-    console.log(`Uploads  : ${config.uploadDir}`);
-    if (seeded) console.log('Seeded   : initial content copied from the existing WOD website');
-    if (storage.status === 'local') console.log('Storage  : local development (data/ folder). Not intended for Render — see README.');
-    if (storage.status === 'verified') console.log('Storage  : configured on a separate mounted volume (confirm it is your Render Persistent Disk).');
-    if (storage.status === 'not_persistent') console.warn('Storage  : NOT PERSISTENT — data will be lost on redeploy/restart (ALLOW_EPHEMERAL_STORAGE is set).');
+/**
+ * Startup checks, in order: settings -> database connection + tables -> storage bucket -> first-run content.
+ * Every failure produces a plain-English message (they appear in Render -> Logs) and a non-zero exit.
+ */
+async function initialize({ quiet = false } = {}) {
+  const problems = configProblems();
+  if (problems.length) {
+    const e = new Error('Configuration problem(s):\n - ' + problems.join('\n - '));
+    e.code = 'WOD_CONFIG';
+    throw e;
   }
-  return { storage, seeded, existed };
+  try { await db.ensureSchema(); } catch (e) {
+    if (e.code === 'WOD_NO_SCHEMA') throw e;
+    const w = new Error(`Could not connect to the database: ${e.message}\nCheck DATABASE_URL (use the Supabase "Session pooler" string, with your real password) and that the Supabase project is not paused.`);
+    w.code = 'WOD_DB'; throw w;
+  }
+  const store = await storage.init();
+  const seeded = await seed();
+  if (!quiet) {
+    console.log(`Database : Supabase PostgreSQL${config.databaseSchema ? ' (schema ' + config.databaseSchema + ')' : ''} - connected`);
+    console.log(`Uploads  : ${store.mode === 'supabase' ? `Supabase Storage bucket "${store.bucket}"${store.created ? ' (created)' : ''}` : 'LOCAL folder ' + config.uploadDir + ' (development only)'}`);
+    if (seeded) console.log('Seeded   : initial content copied from the existing WOD website');
+  }
+  return { store, seeded };
 }
 
 module.exports = { initialize };

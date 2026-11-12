@@ -1,18 +1,26 @@
 'use strict';
 const express = require('express');
-const { db } = require('../db');
+const db = require('../db');
 const { validate, HttpError, cleanStr } = require('../lib');
 const { requireAuth, logActivity } = require('../middleware');
-const { inspectStorage } = require('../config');
+const { storageStatus } = require('../storage-status');
 
 const router = express.Router();
 
 /* ---------- helpers for key/value tables (homepage_content, giving_settings, site_settings) ---------- */
-const readKV = (table) => Object.fromEntries(db.prepare(`SELECT key, value FROM ${table}`).all().map((r) => [r.key, r.value]));
-function writeKV(table, values, adminId) {
-  const st = db.prepare(`INSERT INTO ${table} (key, value, updated_by, updated_at) VALUES (?,?,?,datetime('now'))
-                         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at`);
-  db.transaction(() => Object.entries(values).forEach(([k, v]) => st.run(k, v, adminId)))();
+const KV_TABLES = ['homepage_content', 'giving_settings', 'site_settings']; // fixed list: table names are never user input
+const readKV = async (table) => {
+  if (!KV_TABLES.includes(table)) throw new Error('bad table');
+  return Object.fromEntries((await db.all(`SELECT key, value FROM ${table}`)).map((r) => [r.key, r.value]));
+};
+async function writeKV(table, values, adminId) {
+  if (!KV_TABLES.includes(table)) throw new Error('bad table');
+  await db.tx(async (t) => {
+    for (const [k, v] of Object.entries(values)) {
+      await t.run(`INSERT INTO ${table} (key, value, updated_by, updated_at) VALUES ($1,$2,$3,now())
+                   ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at`, [k, v, adminId]);
+    }
+  });
 }
 const parseList = (s) => { try { const a = JSON.parse(s); return Array.isArray(a) ? a : []; } catch { return []; } };
 
@@ -57,8 +65,8 @@ function cleanList(input, fields, name, maxItems = 12) {
 }
 
 /* ---------- public payload builders ---------- */
-function givingPublic() {
-  const g = readKV('giving_settings');
+async function givingPublic() {
+  const g = await readKV('giving_settings');
   return {
     ...g,
     giving_cards: parseList(g.giving_cards),
@@ -66,57 +74,52 @@ function givingPublic() {
     momo_details: parseList(g.momo_details),
   };
 }
-function socialPublic(admin) {
-  const rows = db.prepare('SELECT platform, url, is_active FROM social_links ORDER BY id').all();
+async function socialPublic(admin) {
+  const rows = await db.all('SELECT platform, url, is_active FROM social_links ORDER BY id');
   return admin ? rows : rows.filter((r) => r.is_active && r.url);
 }
-const pillarRows = (section) => db.prepare('SELECT id, icon, title, description FROM vision_pillars WHERE section = ? AND is_active = 1 ORDER BY display_order, id').all(section);
+const pillarRows = (section) => db.all('SELECT id, icon, title, description FROM vision_pillars WHERE section = $1 AND is_active = 1 ORDER BY display_order, id', [section]);
 
 /** One request gives every public page the site-wide content it needs. */
-router.get('/public/site', (req, res) => {
-  res.json({
-    content: readKV('homepage_content'),
-    pillars: pillarRows('pillar'),
-    core_values: pillarRows('core_value'),
-    giving: givingPublic(),
-    social: socialPublic(false),
-    settings: readKV('site_settings'),
-    has_gallery: db.prepare('SELECT COUNT(*) c FROM gallery WHERE is_active = 1').get().c > 0,
-  });
+router.get('/public/site', async (req, res) => {
+  const [content, pillars, core_values, giving, social, settings, g] = await Promise.all([
+    readKV('homepage_content'), pillarRows('pillar'), pillarRows('core_value'), givingPublic(),
+    socialPublic(false), readKV('site_settings'), db.get('SELECT COUNT(*)::int AS c FROM gallery WHERE is_active = 1'),
+  ]);
+  res.json({ content, pillars, core_values, giving, social, settings, has_gallery: g.c > 0 });
 });
 
 /* ---------- homepage ---------- */
-router.get('/homepage', (req, res) => {
-  res.json({ content: readKV('homepage_content'), pillars: pillarRows('pillar'), core_values: pillarRows('core_value') });
+router.get('/homepage', async (req, res) => {
+  res.json({ content: await readKV('homepage_content'), pillars: await pillarRows('pillar'), core_values: await pillarRows('core_value') });
 });
-router.put('/homepage', requireAuth, (req, res) => {
+router.put('/homepage', requireAuth, async (req, res) => {
   const v = validate(homepageSpec, req.body && req.body.content, { partial: true });
   if (!Object.keys(v).length) throw new HttpError(400, 'Nothing to update.');
-  writeKV('homepage_content', v, req.admin.id);
-  logActivity(req, 'Updated homepage', 'homepage', '', Object.keys(v).length + ' field(s)');
-  res.json({ content: readKV('homepage_content') });
+  await writeKV('homepage_content', v, req.admin.id);
+  await logActivity(req, 'Updated homepage', 'homepage', '', Object.keys(v).length + ' field(s)');
+  res.json({ content: await readKV('homepage_content') });
 });
 
 /* ---------- giving ---------- */
-router.get('/giving', (req, res) => res.json(givingPublic()));
-router.put('/giving', requireAuth, (req, res) => {
+router.get('/giving', async (req, res) => res.json(await givingPublic()));
+router.put('/giving', requireAuth, async (req, res) => {
   const body = req.body || {};
   const v = validate(givingSpec, body, { partial: true });
   if ('giving_cards' in body) v.giving_cards = JSON.stringify(cleanList(body.giving_cards, { icon: 16, name: 120, description: 600, button: 60 }, 'Giving options'));
   if ('bank_details' in body) v.bank_details = JSON.stringify(cleanList(body.bank_details, { label: 80, value: 200 }, 'Bank details'));
   if ('momo_details' in body) v.momo_details = JSON.stringify(cleanList(body.momo_details, { label: 80, value: 200 }, 'Mobile money details'));
   if (!Object.keys(v).length) throw new HttpError(400, 'Nothing to update.');
-  writeKV('giving_settings', v, req.admin.id);
-  logActivity(req, 'Updated giving', 'giving', '', 'Giving information');
-  res.json(givingPublic());
+  await writeKV('giving_settings', v, req.admin.id);
+  await logActivity(req, 'Updated giving', 'giving', '', 'Giving information');
+  res.json(await givingPublic());
 });
 
 /* ---------- social links ---------- */
-router.get('/social', (req, res) => res.json({ items: socialPublic(!!req.admin && req.query.public !== '1') }));
-router.put('/social', requireAuth, (req, res) => {
+router.get('/social', async (req, res) => res.json({ items: await socialPublic(!!req.admin && req.query.public !== '1') }));
+router.put('/social', requireAuth, async (req, res) => {
   const links = req.body && req.body.links;
   if (!Array.isArray(links)) throw new HttpError(400, 'Nothing to update.');
-  const st = db.prepare("UPDATE social_links SET url = ?, is_active = ?, updated_at = datetime('now') WHERE platform = ?");
   const errors = {};
   const clean = links.map((l) => {
     try {
@@ -126,22 +129,24 @@ router.put('/social', requireAuth, (req, res) => {
     } catch (e) { errors[(l && l.platform) || 'unknown'] = e.fields ? Object.values(e.fields)[0] : 'Invalid link'; return null; }
   });
   if (Object.keys(errors).length) throw new HttpError(400, 'Please fix the highlighted fields.', errors);
-  db.transaction(() => clean.forEach((c) => st.run(c.url, c.is_active, c.platform)))();
-  logActivity(req, 'Updated social links', 'social', '', clean.filter((c) => c.url).map((c) => c.platform).join(', ') || 'none set');
-  res.json({ items: socialPublic(true) });
+  await db.tx(async (t) => {
+    for (const c of clean) await t.run('UPDATE social_links SET url = $1, is_active = $2, updated_at = now() WHERE platform = $3', [c.url, c.is_active, c.platform]);
+  });
+  await logActivity(req, 'Updated social links', 'social', '', clean.filter((c) => c.url).map((c) => c.platform).join(', ') || 'none set');
+  res.json({ items: await socialPublic(true) });
 });
 
 /* ---------- site settings ---------- */
-router.get('/settings', (req, res) => res.json(readKV('site_settings')));
-router.put('/settings', requireAuth, (req, res) => {
+router.get('/settings', async (req, res) => res.json(await readKV('site_settings')));
+router.put('/settings', requireAuth, async (req, res) => {
   const v = validate(settingsSpec, req.body, { partial: true });
   if (!Object.keys(v).length) throw new HttpError(400, 'Nothing to update.');
-  writeKV('site_settings', v, req.admin.id);
-  logActivity(req, 'Updated site settings', 'settings', '', Object.keys(v).join(', '));
-  res.json(readKV('site_settings'));
+  await writeKV('site_settings', v, req.admin.id);
+  await logActivity(req, 'Updated site settings', 'settings', '', Object.keys(v).join(', '));
+  res.json(await readKV('site_settings'));
 });
 
-/* ---------- storage status (admin only) ---------- */
-router.get('/settings/storage', requireAuth, (req, res) => res.json(inspectStorage()));
+/* ---------- storage status (admin only; never includes secrets) ---------- */
+router.get('/settings/storage', requireAuth, (req, res) => res.json(storageStatus()));
 
 module.exports = router;

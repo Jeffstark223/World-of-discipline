@@ -1,64 +1,67 @@
 'use strict';
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
 const express = require('express');
-const { db } = require('../db');
+const db = require('../db');
 const { like } = require('../lib');
 const { requireAuth, logActivity } = require('../middleware');
-const { inspectStorage } = require('../config');
+const { storageStatus } = require('../storage-status');
+const { exportAll } = require('../export');
 
 const router = express.Router();
 router.use(requireAuth);
 
-const count = (sql) => db.prepare(sql).get().c;
+const count = async (sql) => (await db.get(sql)).c;
 
-// Every number below is a live COUNT from SQLite.
-router.get('/dashboard', (req, res) => {
+// Every number below is a live COUNT from the database.
+router.get('/dashboard', async (req, res) => {
+  const [sermons, upcoming, ministries, leaders, gallery, unread, admins] = await Promise.all([
+    count('SELECT COUNT(*)::int AS c FROM sermons'),
+    count(`SELECT COUNT(*)::int AS c FROM events WHERE status = 'published' AND event_date >= ${db.TODAY}`),
+    count('SELECT COUNT(*)::int AS c FROM ministries'),
+    count('SELECT COUNT(*)::int AS c FROM leaders'),
+    count('SELECT COUNT(*)::int AS c FROM gallery'),
+    count('SELECT COUNT(*)::int AS c FROM contact_messages WHERE is_read = 0'),
+    count('SELECT COUNT(*)::int AS c FROM admins WHERE is_active = 1'),
+  ]);
+  const [recent_sermons, upcoming_events, recent_messages, recent_activity] = await Promise.all([
+    db.all('SELECT id, title, speaker, preached_on, is_published FROM sermons ORDER BY preached_on DESC, id DESC LIMIT 5'),
+    db.all(`SELECT id, name, event_date, start_time, location, status FROM events WHERE status = 'published' AND event_date >= ${db.TODAY} ORDER BY event_date, start_time LIMIT 5`),
+    db.all('SELECT id, name, subject, message, is_read, created_at FROM contact_messages ORDER BY created_at DESC, id DESC LIMIT 5'),
+    db.all('SELECT id, admin_name, admin_email, action, resource, details, created_at FROM activity_logs ORDER BY id DESC LIMIT 8'),
+  ]);
+  const { status, problems } = storageStatus();
   res.json({
-    stats: {
-      sermons: count('SELECT COUNT(*) c FROM sermons'),
-      upcoming_events: count("SELECT COUNT(*) c FROM events WHERE status = 'published' AND event_date >= date('now')"),
-      ministries: count('SELECT COUNT(*) c FROM ministries'),
-      leaders: count('SELECT COUNT(*) c FROM leaders'),
-      gallery: count('SELECT COUNT(*) c FROM gallery'),
-      unread_messages: count('SELECT COUNT(*) c FROM contact_messages WHERE is_read = 0'),
-      active_admins: count('SELECT COUNT(*) c FROM admins WHERE is_active = 1'),
-    },
-    recent_sermons: db.prepare('SELECT id, title, speaker, preached_on, is_published FROM sermons ORDER BY preached_on DESC, id DESC LIMIT 5').all(),
-    upcoming_events: db.prepare("SELECT id, name, event_date, start_time, location, status FROM events WHERE status = 'published' AND event_date >= date('now') ORDER BY event_date, start_time LIMIT 5").all(),
-    recent_messages: db.prepare('SELECT id, name, subject, message, is_read, created_at FROM contact_messages ORDER BY created_at DESC, id DESC LIMIT 5').all(),
-    recent_activity: db.prepare('SELECT id, admin_name, admin_email, action, resource, details, created_at FROM activity_logs ORDER BY id DESC LIMIT 8').all(),
-    storage: (({ status, problems }) => ({ status, problems }))(inspectStorage()),
+    stats: { sermons, upcoming_events: upcoming, ministries, leaders, gallery, unread_messages: unread, active_admins: admins },
+    recent_sermons, upcoming_events, recent_messages, recent_activity,
+    storage: { status, problems },
   });
 });
 
-router.get('/activity', (req, res) => {
+router.get('/activity', async (req, res) => {
   const where = []; const params = [];
+  const add = (v) => { params.push(v); return '$' + params.length; };
   const q = String(req.query.q || '').trim().slice(0, 100);
   if (q) {
-    where.push("(admin_name LIKE ? ESCAPE '\\' OR admin_email LIKE ? ESCAPE '\\' OR action LIKE ? ESCAPE '\\' OR resource LIKE ? ESCAPE '\\' OR details LIKE ? ESCAPE '\\')");
-    params.push(like(q), like(q), like(q), like(q), like(q));
+    const p = add(like(q));
+    where.push(`(admin_name ILIKE ${p} ESCAPE '\\' OR admin_email ILIKE ${p} ESCAPE '\\' OR action ILIKE ${p} ESCAPE '\\' OR resource ILIKE ${p} ESCAPE '\\' OR details ILIKE ${p} ESCAPE '\\')`);
   }
-  if (req.query.admin_id) { where.push('admin_id = ?'); params.push(Number(req.query.admin_id) || 0); }
+  if (req.query.admin_id) where.push(`admin_id = ${add(Math.min(Number(req.query.admin_id) || 0, 2147483647))}`);
   const W = where.length ? 'WHERE ' + where.join(' AND ') : '';
-  const total = db.prepare(`SELECT COUNT(*) c FROM activity_logs ${W}`).get(...params).c;
+  const total = (await db.get(`SELECT COUNT(*)::int AS c FROM activity_logs ${W}`, params)).c;
   const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 25, 1), 100);
   const pages = Math.max(1, Math.ceil(total / limit));
   const page = Math.min(Math.max(parseInt(req.query.page, 10) || 1, 1), pages);
-  const items = db.prepare(`SELECT * FROM activity_logs ${W} ORDER BY id DESC LIMIT ? OFFSET ?`).all(...params, limit, (page - 1) * limit);
+  const items = await db.all(`SELECT * FROM activity_logs ${W} ORDER BY id DESC LIMIT ${add(limit)} OFFSET ${add((page - 1) * limit)}`, params);
   res.json({ items, total, page, pages, limit });
 });
 
-// Downloads a consistent snapshot of the SQLite database (safe while the site is running).
-router.get('/settings/backup', async (req, res, next) => {
-  const tmp = path.join(os.tmpdir(), `wod-backup-${Date.now()}-${Math.random().toString(16).slice(2)}.db`);
-  try {
-    await db.backup(tmp);
-    logActivity(req, 'Downloaded database backup', 'settings');
-    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
-    res.download(tmp, `wod-backup-${stamp}.db`, () => fs.rm(tmp, { force: true }, () => {}));
-  } catch (e) { fs.rm(tmp, { force: true }, () => {}); next(e); }
+// Downloads a JSON copy of all content, messages and administrator accounts (passwords stay one-way hashes).
+router.get('/settings/backup', async (req, res) => {
+  const data = await exportAll();
+  await logActivity(req, 'Downloaded data backup', 'settings');
+  const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+  res.set('Content-Type', 'application/json; charset=utf-8');
+  res.set('Content-Disposition', `attachment; filename="wod-backup-${stamp}.json"`);
+  res.send(JSON.stringify(data, null, 2));
 });
 
 module.exports = router;

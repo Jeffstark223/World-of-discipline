@@ -1,24 +1,23 @@
-# Render Blueprint for the WOD website + admin dashboard.
-# IMPORTANT: a Persistent Disk requires a PAID Render web service plan (Starter or higher).
-# Without the disk, everything in SQLite and every uploaded image is deleted on each deploy/restart.
+# Optional Render "Blueprint". You do NOT need this file if you follow docs/DEPLOYMENT_GUIDE.md
+# (which creates the service by clicking through the dashboard). Both give the same result.
+#
+# Secrets are NOT stored here: the entries marked "sync: false" are typed in once in the Render dashboard.
 services:
   - type: web
     name: wod-cms
     runtime: node
-    plan: starter
+    plan: free                      # upgrade to "starter" later for an always-on site (no cold starts)
     buildCommand: npm install
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
         value: production
-      - key: DATABASE_PATH
-        value: /var/data/wod.db
-      - key: UPLOAD_DIR
-        value: /var/data/uploads
-      - key: BACKUP_DIR
-        value: /var/data/backups
-    disk:
-      name: wod-data
-      mountPath: /var/data
-      sizeGB: 2
+      - key: DATABASE_URL           # Supabase -> Connect -> Session pooler
+        sync: false
+      - key: SUPABASE_URL           # https://<project-ref>.supabase.co
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY   # Supabase secret key (server only)
+        sync: false
+      - key: SETUP_TOKEN            # a secret code you invent, to create the first admin in the browser
+        sync: false

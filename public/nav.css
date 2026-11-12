@@ -1,0 +1,126 @@
+/* =====================================================================
+   WOD navigation - shared by every public page (loaded AFTER each page's own CSS).
+   Keeps the existing look (teal #2d7d7d, Playfair Display / Lato, floating pill navbar)
+   and fixes: invisible links on light headers, an un-animated mobile menu, a close icon that
+   was white-on-white, no keyboard/ARIA support, and the menu being able to clip on short screens.
+   ===================================================================== */
+
+/* ---- colour tokens: change here to restyle the nav everywhere ---- */
+#navbar {
+  --nav-fg: #ffffff;               /* logo text + hamburger over a dark hero */
+  --nav-fg-soft: rgba(255,255,255,.88);
+  --nav-fg-dark: #111111;
+  --nav-hover-bg: rgba(255,255,255,.16);
+  --nav-ring: #2d7d7d;
+}
+/* pages that start with a LIGHT header (sermons, events, ministries, gallery, contact) */
+body[data-nav="light"] #navbar:not(.scrolled):not(.menu-open) {
+  --nav-fg: #111111; --nav-fg-soft: #333333; --nav-hover-bg: rgba(0,0,0,.07);
+}
+body[data-nav="light"] #navbar:not(.scrolled):not(.menu-open) .nav-logo-text span:last-child { color: #555; }
+
+/* ---- the pill: logo / links / button (desktop + tablet) ---- */
+#navbar .nav-links a { color: var(--nav-fg-soft); }
+#navbar .nav-links a:hover { background: var(--nav-hover-bg); color: var(--nav-fg); }
+#navbar .nav-links a[aria-current="page"] { color: var(--nav-fg); box-shadow: inset 0 -2px 0 #2d7d7d; border-radius: 0; padding-bottom: .42rem; }
+#navbar .nav-logo-text span:first-child { color: var(--nav-fg); }
+#navbar.scrolled .nav-links a { color: #444; }
+#navbar.scrolled .nav-links a:hover { background: rgba(0,0,0,.06); color: #111; }
+#navbar.scrolled .nav-logo-text span:first-child { color: #111; }
+
+/* scrolled / minimised pill: compact, crisp, centred */
+#navbar.scrolled .nav-pill {
+  background: rgba(255,255,255,.94);
+  border: 1px solid rgba(17,17,17,.07);
+  box-shadow: 0 10px 32px rgba(17,17,17,.12), 0 2px 6px rgba(17,17,17,.06);
+  -webkit-backdrop-filter: blur(18px) saturate(170%); backdrop-filter: blur(18px) saturate(170%);
+  align-items: center; gap: .5rem;
+}
+#navbar.scrolled .nav-logo img { border-color: rgba(17,17,17,.12); box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+#navbar.scrolled .nav-cta .btn { box-shadow: 0 4px 14px rgba(45,125,125,.28); }
+
+/* ---- hamburger: a real 44x44 button; three lines morph into an X ---- */
+#navbar .hamburger {
+  -webkit-appearance: none; appearance: none; border: 0; margin: 0; font: inherit; color: inherit;
+  background: transparent;
+  position: relative; width: 44px; height: 44px; padding: 0; flex: 0 0 44px;
+  align-items: center; justify-content: center; gap: 0; border-radius: 50%;
+  cursor: pointer; -webkit-tap-highlight-color: transparent;
+  transition: background .25s ease;
+}
+#navbar .hamburger:hover { background: var(--nav-hover-bg); }
+#navbar.scrolled .hamburger { background: rgba(17,17,17,.05); }
+#navbar.scrolled .hamburger:hover { background: rgba(17,17,17,.1); }
+#navbar .hamburger span {
+  position: absolute; left: 50%; top: 50%; width: 20px; height: 2px; margin: -1px 0 0 -10px; border-radius: 2px;
+  background: var(--nav-fg);
+  transition: transform .38s cubic-bezier(.4,0,.2,1), opacity .2s ease, background .25s ease;
+}
+#navbar .hamburger span:nth-child(1) { transform: translateY(-6px); }
+#navbar .hamburger span:nth-child(2) { transform: translateY(0); }
+#navbar .hamburger span:nth-child(3) { transform: translateY(6px); }
+#navbar.scrolled .hamburger span { background: #111; }
+#navbar .hamburger.open span:nth-child(1) { transform: translateY(0) rotate(45deg); }
+#navbar .hamburger.open span:nth-child(2) { opacity: 0; transform: scaleX(.2); }
+#navbar .hamburger.open span:nth-child(3) { transform: translateY(0) rotate(-45deg); }
+/* while the (white) menu is open the controls must be dark so the X is visible */
+#navbar.menu-open .hamburger span { background: #111; }
+#navbar.menu-open .nav-logo-text span:first-child { color: #111; }
+#navbar.menu-open .nav-logo-text span:last-child { color: #555; }
+#navbar.menu-open .hamburger { background: rgba(17,17,17,.07); }
+
+/* visible keyboard focus everywhere in the nav */
+#navbar a:focus-visible, #navbar button:focus-visible, .mobile-menu a:focus-visible {
+  outline: 3px solid var(--nav-ring); outline-offset: 3px; border-radius: 30px;
+}
+#navbar .hamburger:focus-visible { border-radius: 50%; }
+
+/* ---- the full-screen menu: always in the DOM, fades + slides (no display:none, so it can animate) ---- */
+.mobile-menu {
+  display: flex !important; flex-direction: column; align-items: center; justify-content: flex-start;
+  position: fixed; inset: 0; z-index: 998;           /* under #navbar (1000) so the X stays clickable */
+  height: 100vh; height: 100dvh;                     /* dvh: correct height with mobile browser bars */
+  padding: calc(env(safe-area-inset-top, 0px) + 6.2rem) 1.5rem calc(env(safe-area-inset-bottom, 0px) + 2.5rem);
+  overflow-y: auto; overscroll-behavior: contain;    /* tall menu on a short phone scrolls instead of being clipped */
+  background: rgba(255,255,255,.985);
+  -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px);
+  opacity: 0; visibility: hidden; pointer-events: none; transform: translateY(-14px);
+  transition: opacity .35s ease, transform .4s cubic-bezier(.22,.68,0,1), visibility 0s linear .4s;
+}
+.mobile-menu.open { opacity: 1; visibility: visible; pointer-events: auto; transform: none; transition-delay: 0s; }
+.mobile-menu > a:first-child { margin-top: auto; }
+.mobile-menu > a:last-child  { margin-bottom: auto; }
+.mobile-menu a {
+  display: flex; align-items: center; justify-content: center;
+  width: min(420px, 100%); min-height: 56px;          /* >= 44px tap target */
+  padding: .35rem 1rem; border-radius: 14px;
+  font-family: var(--ff-display, 'Playfair Display', Georgia, serif);
+  font-size: clamp(1.7rem, 6.2vw, 2.4rem); line-height: 1.2; font-weight: 400; color: #111;
+  opacity: 0; transform: translateY(12px);
+  transition: opacity .35s ease, transform .4s cubic-bezier(.22,.68,0,1), color .2s ease, background .2s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.mobile-menu.open a { opacity: 1; transform: none; }
+.mobile-menu.open a:nth-child(1) { transition-delay: .05s; } .mobile-menu.open a:nth-child(2) { transition-delay: .09s; }
+.mobile-menu.open a:nth-child(3) { transition-delay: .13s; } .mobile-menu.open a:nth-child(4) { transition-delay: .17s; }
+.mobile-menu.open a:nth-child(5) { transition-delay: .21s; } .mobile-menu.open a:nth-child(6) { transition-delay: .25s; }
+.mobile-menu.open a:nth-child(7) { transition-delay: .29s; } .mobile-menu.open a:nth-child(8) { transition-delay: .33s; }
+.mobile-menu a:hover, .mobile-menu a:active { color: #2d7d7d; background: #eef6f6; transition-delay: 0s; }
+.mobile-menu a[aria-current="page"] { color: #2d7d7d; }
+.mobile-menu .mobile-menu-close { display: none; }  /* the hamburger itself becomes the X */
+
+html.menu-lock, html.menu-lock body { overflow: hidden; }
+
+/* tablets / phones: same breakpoint the pages already use (860px) */
+@media (max-width: 860px) {
+  #navbar .nav-links, #navbar .nav-cta .btn { display: none; }
+  #navbar .hamburger { display: flex; }
+}
+/* very small screens: keep the pill inside the viewport */
+@media (max-width: 380px) { #navbar .nav-logo-text { max-width: 150px; } }
+/* very short screens (phone in landscape) */
+@media (max-height: 460px) { .mobile-menu a { min-height: 48px; font-size: 1.5rem; } .mobile-menu { padding-top: 5rem; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .mobile-menu, .mobile-menu a, #navbar .hamburger span { transition-duration: .01ms !important; transition-delay: 0s !important; }
+}

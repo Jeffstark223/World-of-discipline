@@ -1,129 +1,74 @@
 'use strict';
 /**
- * Central configuration + storage-persistence checks.
+ * Central configuration. Everything comes from environment variables — nothing secret is
+ * written in the code.  On Render you set them in  Dashboard -> your service -> Environment.
+ * For local development copy .env.example to .env (the .env file is never committed).
  *
- * WHERE DATA LIVES (all configurable, nothing hard-coded):
- *   DATABASE_PATH -> the SQLite file          (default: ./data/wod.db)
- *   UPLOAD_DIR    -> uploaded images          (default: ./data/uploads)
- *
- * On Render, the normal app filesystem is EPHEMERAL: it is wiped on every deploy
- * and restart. Both paths must therefore point inside a Render Persistent Disk
- * mount (e.g. /var/data). See README.md.
+ *   DATABASE_URL               Supabase PostgreSQL connection string (use the "Session pooler" one)
+ *   SUPABASE_URL               https://<project-ref>.supabase.co
+ *   SUPABASE_SERVICE_ROLE_KEY  Supabase "secret" key (sb_secret_...) or legacy service_role key; used ONLY by this server
+ *   SUPABASE_BUCKET            storage bucket name (default: wod-media)
  */
 const path = require('path');
-const fs = require('fs');
-require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
+const os = require('os');
+require('dotenv').config({ path: path.join(__dirname, '..', '.env'), quiet: true });
 
 const ROOT = path.join(__dirname, '..');
-const isProd = process.env.NODE_ENV === 'production';
-const onRender = !!process.env.RENDER; // Render sets RENDER=true automatically
-
-const resolve = (p, fallback) => path.resolve(ROOT, p && p.trim() ? p.trim() : fallback);
+const env = (k) => (process.env[k] || '').trim();
+const isProd = env('NODE_ENV') === 'production';
+const onRender = !!env('RENDER'); // Render sets RENDER=true automatically
+const prodLike = isProd || onRender;
 
 const config = {
   ROOT,
   isProd,
   onRender,
-  port: parseInt(process.env.PORT, 10) || 3000,
-  databasePath: resolve(process.env.DATABASE_PATH, './data/wod.db'),
-  uploadDir: resolve(process.env.UPLOAD_DIR, './data/uploads'),
-  databasePathFromEnv: !!(process.env.DATABASE_PATH || '').trim(),
-  uploadDirFromEnv: !!(process.env.UPLOAD_DIR || '').trim(),
-  sessionHours: Math.max(1, parseFloat(process.env.SESSION_HOURS) || 12),
-  maxUploadMB: Math.max(1, parseInt(process.env.MAX_UPLOAD_MB, 10) || 8),
-  maxMediaMB: Math.max(1, parseInt(process.env.MAX_MEDIA_MB, 10) || 200), // sermon audio/video files
+  prodLike, // "this is a live server": secure cookies, mandatory Supabase, setup token, ...
+  port: parseInt(env('PORT'), 10) || 3000,
+  host: '0.0.0.0', // required on Render
+  databaseUrl: env('DATABASE_URL'),
+  databaseSchema: env('DB_SCHEMA'), // advanced/testing only: PostgreSQL schema to use instead of "public"
+  databaseCaCert: env('DATABASE_CA_CERT'), // optional: PEM text of Supabase's CA to fully verify the TLS connection
+  databaseSsl: env('DATABASE_SSL').toLowerCase(), // "false" disables TLS (local PostgreSQL only)
+  supabaseUrl: env('SUPABASE_URL').replace(/\/+$/, ''),
+  // Accepts Supabase's new "secret key" (sb_secret_...) or the older "service_role" key, under either variable name.
+  supabaseServiceKey: env('SUPABASE_SERVICE_ROLE_KEY') || env('SUPABASE_SECRET_KEY'),
+  bucket: env('SUPABASE_BUCKET') || 'wod-media',
+  // Local-disk uploads exist ONLY for development/testing when Supabase Storage is not configured.
+  // They are refused on a live server.
+  uploadDir: path.resolve(ROOT, env('UPLOAD_DIR') || './data/uploads'),
+  tmpDir: path.join(os.tmpdir(), 'wod-uploads'), // transient files while a big upload is being checked
+  sessionHours: Math.max(1, parseFloat(env('SESSION_HOURS')) || 12),
+  maxUploadMB: Math.max(1, parseInt(env('MAX_UPLOAD_MB'), 10) || 8), // per image
+  // Supabase's FREE plan allows at most 50 MB per file, so that is the default for sermon audio/video.
+  maxMediaMB: Math.max(1, parseInt(env('MAX_MEDIA_MB'), 10) || 50),
   bcryptRounds: 12,
-  // Comma-separated list of extra origins allowed to call the public API (only needed
-  // if the public website is hosted on a different domain than this server).
-  corsOrigins: (process.env.CORS_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean),
-  // Explicit opt-in to run on Render WITHOUT a persistent disk (data will be lost).
-  allowEphemeral: /^(1|true|yes)$/i.test(process.env.ALLOW_EPHEMERAL_STORAGE || ''),
-  requirePersistent: onRender || /^(1|true|yes)$/i.test(process.env.REQUIRE_PERSISTENT_STORAGE || ''),
+  // Extra origins allowed to call the public API (only if the website is hosted on a different domain).
+  corsOrigins: env('CORS_ORIGINS').split(',').map((s) => s.trim()).filter(Boolean),
 };
 
-const deviceOf = (p) => {
-  // stat the nearest existing ancestor so this works before the dir is created
-  let cur = p;
-  for (let i = 0; i < 32; i++) {
-    try { return fs.statSync(cur).dev; } catch { const up = path.dirname(cur); if (up === cur) break; cur = up; }
-  }
-  return null;
-};
-
-const isInside = (child, parent) => {
-  const rel = path.relative(parent, child);
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
-};
+/** True when Supabase Storage credentials are present. */
+config.supabaseStorageConfigured = () => !!(config.supabaseUrl && config.supabaseServiceKey);
 
 /**
- * Inspect storage and describe how safe it is. This is a best-effort check:
- * a Render Persistent Disk is a separate mounted volume, so data on it has a
- * different filesystem device id than the application's own (ephemeral) folder.
- * We NEVER report "persistent" unless we could positively see a separate volume.
+ * Called once at startup. Returns a list of human-readable problems (empty = fine).
+ * A live server refuses to start with missing settings, so mistakes are obvious in Render's logs
+ * instead of showing up later as a broken website.
  */
-function inspectStorage() {
-  const appDev = deviceOf(ROOT);
-  const dbDir = path.dirname(config.databasePath);
-  const dbDev = deviceOf(dbDir);
-  const upDev = deviceOf(config.uploadDir);
-  const insideApp = (p) => isInside(p, ROOT);
-  const dbSeparate = dbDev !== null && appDev !== null && dbDev !== appDev;
-  const upSeparate = upDev !== null && appDev !== null && upDev !== appDev;
-
-  const problems = [];
-  if (config.requirePersistent) {
-    if (!config.databasePathFromEnv) problems.push('DATABASE_PATH is not set (it would fall back to ./data/wod.db inside the ephemeral app folder).');
-    if (!config.uploadDirFromEnv) problems.push('UPLOAD_DIR is not set (uploads would fall back to ./data/uploads inside the ephemeral app folder).');
-    if (insideApp(config.databasePath)) problems.push(`DATABASE_PATH (${config.databasePath}) is inside the application folder, which is wiped on every deploy/restart.`);
-    else if (!dbSeparate) problems.push(`DATABASE_PATH (${config.databasePath}) does not appear to be on a separate mounted disk.`);
-    if (insideApp(config.uploadDir)) problems.push(`UPLOAD_DIR (${config.uploadDir}) is inside the application folder, which is wiped on every deploy/restart.`);
-    else if (!upSeparate) problems.push(`UPLOAD_DIR (${config.uploadDir}) does not appear to be on a separate mounted disk.`);
+function configProblems() {
+  const p = [];
+  if (!config.databaseUrl) p.push('DATABASE_URL is not set. Paste your Supabase "Session pooler" connection string.');
+  else if (!/^postgres(ql)?:\/\//i.test(config.databaseUrl)) p.push('DATABASE_URL must start with postgresql:// (copy it from Supabase -> Connect -> Session pooler).');
+  if (config.prodLike) {
+    if (!config.supabaseUrl) p.push('SUPABASE_URL is not set (looks like https://xxxxxxxx.supabase.co). Uploaded images would be lost without it.');
+    if (!config.supabaseServiceKey) p.push('SUPABASE_SERVICE_ROLE_KEY is not set. Uploaded images need it to be saved permanently.');
+  } else if (config.supabaseUrl && !config.supabaseServiceKey) {
+    p.push('SUPABASE_URL is set but SUPABASE_SERVICE_ROLE_KEY is missing.');
+  } else if (!config.supabaseUrl && config.supabaseServiceKey) {
+    p.push('SUPABASE_SERVICE_ROLE_KEY is set but SUPABASE_URL is missing.');
   }
-
-  let status; // 'local' | 'verified' | 'not_persistent'
-  if (problems.length) status = 'not_persistent';
-  else if (config.requirePersistent) status = 'verified';
-  else status = 'local';
-
-  return {
-    status,
-    databasePath: config.databasePath,
-    uploadDir: config.uploadDir,
-    databaseOnSeparateVolume: dbSeparate,
-    uploadsOnSeparateVolume: upSeparate,
-    requirePersistent: config.requirePersistent,
-    ephemeralAcknowledged: config.allowEphemeral,
-    problems,
-  };
+  if (config.supabaseUrl && !/^https?:\/\//i.test(config.supabaseUrl)) p.push('SUPABASE_URL must start with https://');
+  return p;
 }
 
-/** Called at startup. Refuses to run on Render with non-persistent storage unless explicitly acknowledged. */
-function assertStorageSafe() {
-  const info = inspectStorage();
-  if (info.status === 'not_persistent') {
-    const msg = [
-      '',
-      '==================== STORAGE IS NOT PERSISTENT ====================',
-      ...info.problems.map((p) => ' - ' + p),
-      '',
-      ' On Render, anything outside a Persistent Disk is DELETED on every',
-      ' deploy/restart: admins, sermons, events, messages and uploaded images.',
-      ' Fix: attach a Persistent Disk (mount path /var/data) and set',
-      '   DATABASE_PATH=/var/data/wod.db',
-      '   UPLOAD_DIR=/var/data/uploads',
-      ' See README.md -> "Deploying to Render".',
-      '===================================================================',
-      '',
-    ].join('\n');
-    if (!config.allowEphemeral) {
-      console.error(msg);
-      console.error('Refusing to start. (To run anyway for a throw-away demo, set ALLOW_EPHEMERAL_STORAGE=true — data WILL be lost.)');
-      process.exit(1);
-    }
-    console.warn(msg);
-    console.warn('ALLOW_EPHEMERAL_STORAGE=true is set, so the server is starting anyway. DATA WILL BE LOST.');
-  }
-  return info;
-}
-
-module.exports = { config, inspectStorage, assertStorageSafe };
+module.exports = { config, configProblems };

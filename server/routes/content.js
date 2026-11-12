@@ -1,128 +1,131 @@
 'use strict';
 /**
  * One well-tested CRUD implementation reused for sermons, events, ministries, leaders
- * and vision pillars. All SQL is parameterised; column names come from the static
+ * and vision pillars. All SQL is parameterised ($1, $2 ...); column names come from the static
  * specs below, never from user input.
  *
  * GET routes are PUBLIC and return only published/active rows, unless the caller is a
  * signed-in admin (and does not pass ?public=1), in which case everything is returned.
  */
 const express = require('express');
-const { db } = require('../db');
-const { HttpError, validate, like } = require('../lib');
+const db = require('../db');
+const { HttpError, validate, like, toId } = require('../lib');
 const { requireAuth, logActivity } = require('../middleware');
 const { removeUploaded } = require('../uploads');
 
+const TODAY = db.TODAY;
+
 function crud(cfg) {
   const {
-    table, resource, label, spec, search = [], publicWhere = '1=1', order = 'id DESC',
+    table, label, spec, search = [], publicWhere = 'TRUE', order = 'id DESC',
     orderable = false, filters = {}, toggle = null, transform = (r) => r, beforeSave = () => {},
     publicOrder, labelOf = (r) => r.name || r.title || r.id, fileCols = [],
   } = cfg;
-  // columns holding /uploads/ files: remove the file from disk when the row is deleted or the file is replaced
-  const dropFiles = (before, after) => fileCols.forEach((c) => { if (before[c] && (!after || after[c] !== before[c])) removeUploaded(before[c]); });
+  // columns holding uploaded files: remove the file from storage when the row is deleted or the file is replaced
+  const dropFiles = (before, after) => Promise.all(fileCols.map((c) => (before[c] && (!after || after[c] !== before[c]) ? removeUploaded(before[c]) : null)));
   const router = express.Router();
-  const cols = Object.keys(spec);
-  const getRow = (id) => db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(id);
+  const getRow = (id) => db.get(`SELECT * FROM ${table} WHERE id = $1`, [id]);
   const isAdminView = (req) => !!req.admin && req.query.public !== '1';
   const lbl = typeof label === 'function' ? label : () => label;
+  const notFound = () => new HttpError(404, `${lbl({})} not found.`.replace(/^./, (c) => c.toUpperCase()));
 
-  router.get('/', (req, res) => {
+  router.get('/', async (req, res) => {
     const admin = isAdminView(req);
     const where = []; const params = [];
+    const add = (v) => { params.push(v); return '$' + params.length; };
     if (!admin) where.push(publicWhere);
     const q = String(req.query.q || '').trim().slice(0, 100);
     if (q && search.length) {
-      where.push('(' + search.map((c) => `${c} LIKE ? ESCAPE '\\'`).join(' OR ') + ')');
-      search.forEach(() => params.push(like(q)));
+      const p = add(like(q));
+      where.push('(' + search.map((c) => `${c} ILIKE ${p} ESCAPE '\\'`).join(' OR ') + ')');
     }
     for (const [name, fn] of Object.entries(filters)) {
       const val = req.query[name];
       if (val === undefined || val === '') continue;
-      const f = fn(String(val), admin);
-      if (f) { where.push(f[0]); params.push(...(f[1] || [])); }
+      const sql = fn(String(val), add);
+      if (sql) where.push(sql);
     }
     const W = where.length ? 'WHERE ' + where.join(' AND ') : '';
-    const total = db.prepare(`SELECT COUNT(*) c FROM ${table} ${W}`).get(...params).c;
+    const total = (await db.get(`SELECT COUNT(*)::int AS c FROM ${table} ${W}`, params)).c;
     const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || (admin ? 20 : 100), 1), 200);
     const pages = Math.max(1, Math.ceil(total / limit));
     const page = Math.min(Math.max(parseInt(req.query.page, 10) || 1, 1), pages);
     const ord = (!admin && publicOrder ? publicOrder(req.query) : null) || (typeof order === 'function' ? order(req.query) : order);
-    const items = db.prepare(`SELECT * FROM ${table} ${W} ORDER BY ${ord} LIMIT ? OFFSET ?`)
-      .all(...params, limit, (page - 1) * limit).map(transform);
+    const items = (await db.all(`SELECT * FROM ${table} ${W} ORDER BY ${ord} LIMIT ${add(limit)} OFFSET ${add((page - 1) * limit)}`, params)).map(transform);
     res.json({ items, total, page, pages, limit });
   });
 
   // Reorder must be registered before /:id
   if (orderable) {
-    router.post('/reorder', requireAuth, (req, res) => {
-      const ids = Array.isArray(req.body && req.body.ids) ? req.body.ids.map(Number) : [];
-      if (!ids.length || ids.some((n) => !Number.isInteger(n))) throw new HttpError(400, 'Nothing to reorder.');
-      const st = db.prepare(`UPDATE ${table} SET display_order = ?, updated_at = datetime('now') WHERE id = ?`);
-      db.transaction(() => ids.forEach((id, i) => st.run(i + 1, id)))();
-      logActivity(req, `Reordered ${lbl({})}s`, table, '', `${ids.length} items`);
+    router.post('/reorder', requireAuth, async (req, res) => {
+      const ids = Array.isArray(req.body && req.body.ids) ? req.body.ids.map(toId) : [];
+      if (!ids.length || ids.length > 1000 || ids.some((n) => n === null)) throw new HttpError(400, 'Nothing to reorder.');
+      // one atomic statement: row N in the list gets display_order N
+      await db.run(`UPDATE ${table} AS t SET display_order = v.ord::int, updated_at = now()
+                    FROM unnest($1::int[]) WITH ORDINALITY AS v(id, ord) WHERE t.id = v.id`, [ids]);
+      await logActivity(req, `Reordered ${lbl({})}s`, table, '', `${ids.length} items`);
       res.json({ ok: true });
     });
   }
 
-  router.get('/:id', (req, res) => {
-    const row = getRow(req.params.id);
-    if (!row || (!isAdminView(req) && !db.prepare(`SELECT 1 FROM ${table} WHERE id = ? AND ${publicWhere}`).get(row.id))) {
-      throw new HttpError(404, `${lbl({})} not found.`);
-    }
+  router.get('/:id', async (req, res) => {
+    const id = toId(req.params.id);
+    const row = id && await getRow(id);
+    if (!row || (!isAdminView(req) && !(await db.get(`SELECT 1 AS x FROM ${table} WHERE id = $1 AND ${publicWhere}`, [row.id])))) throw notFound();
     res.json(transform(row));
   });
 
-  router.post('/', requireAuth, (req, res) => {
+  router.post('/', requireAuth, async (req, res) => {
     const v = validate(spec, req.body);
     beforeSave(v, null);
     if (orderable && !(req.body && req.body.display_order)) {
-      v.display_order = db.prepare(`SELECT COALESCE(MAX(display_order),0)+1 n FROM ${table}`).get().n;
+      v.display_order = (await db.get(`SELECT COALESCE(MAX(display_order),0)+1 AS n FROM ${table}`)).n;
     }
     if ('created_by' in (cfg.extraCols || {})) v.created_by = req.admin.id;
     const keys = Object.keys(v);
-    const info = db.prepare(`INSERT INTO ${table} (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`).run(...keys.map((k) => v[k]));
-    const row = getRow(info.lastInsertRowid);
-    logActivity(req, `Added ${lbl(row)}`, table, row.id, labelOf(row));
+    const row = await db.get(`INSERT INTO ${table} (${keys.join(',')}) VALUES (${keys.map((_, i) => '$' + (i + 1)).join(',')}) RETURNING *`, keys.map((k) => v[k]));
+    await logActivity(req, `Added ${lbl(row)}`, table, row.id, labelOf(row));
     res.status(201).json(transform(row));
   });
 
-  router.put('/:id', requireAuth, (req, res) => {
-    const existing = getRow(req.params.id);
-    if (!existing) throw new HttpError(404, `${lbl({})} not found.`);
+  router.put('/:id', requireAuth, async (req, res) => {
+    const id = toId(req.params.id);
+    const existing = id && await getRow(id);
+    if (!existing) throw notFound();
     const v = validate(spec, req.body, { partial: true });
     beforeSave(v, existing);
     const keys = Object.keys(v);
+    let row = existing;
     if (keys.length) {
-      db.prepare(`UPDATE ${table} SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = datetime('now') WHERE id = ?`)
-        .run(...keys.map((k) => v[k]), existing.id);
+      row = await db.get(`UPDATE ${table} SET ${keys.map((k, i) => `${k} = $${i + 1}`).join(', ')}, updated_at = now() WHERE id = $${keys.length + 1} RETURNING *`,
+        [...keys.map((k) => v[k]), existing.id]);
     }
-    const row = getRow(existing.id);
-    dropFiles(existing, row);
+    await dropFiles(existing, row);
     let action = `Edited ${lbl(row)}`;
     if (toggle && keys.length === 1 && keys[0] === toggle.field && v[toggle.field] !== existing[toggle.field]) {
       action = `${v[toggle.field] ? toggle.on : toggle.off} ${lbl(row)}`;
     }
-    logActivity(req, action, table, row.id, labelOf(row));
+    await logActivity(req, action, table, row.id, labelOf(row));
     res.json(transform(row));
   });
 
-  router.delete('/:id', requireAuth, (req, res) => {
-    const existing = getRow(req.params.id);
-    if (!existing) throw new HttpError(404, `${lbl({})} not found.`);
-    db.prepare(`DELETE FROM ${table} WHERE id = ?`).run(existing.id);
-    dropFiles(existing, null);
-    logActivity(req, `Deleted ${lbl(existing)}`, table, existing.id, labelOf(existing));
+  router.delete('/:id', requireAuth, async (req, res) => {
+    const id = toId(req.params.id);
+    const existing = id && await getRow(id);
+    if (!existing) throw notFound();
+    await db.run(`DELETE FROM ${table} WHERE id = $1`, [existing.id]);
+    await dropFiles(existing, null);
+    await logActivity(req, `Deleted ${lbl(existing)}`, table, existing.id, labelOf(existing));
     res.json({ ok: true });
   });
 
   return router;
 }
 
-const status2 = (col, on, off) => (val) => (val === on ? [`${col} = 1`] : val === off ? [`${col} = 0`] : null);
+const status2 = (col, on, off) => (val) => (val === on ? `${col} = 1` : val === off ? `${col} = 0` : null);
 
 const sermons = crud({
-  table: 'sermons', resource: 'sermons', label: 'sermon',
+  table: 'sermons', label: 'sermon',
   spec: {
     title: { type: 'text', max: 200, required: true },
     speaker: { type: 'text', max: 120 },
@@ -144,15 +147,14 @@ const sermons = crud({
   publicOrder: (q) => (q.featured_first === '1' ? 'is_featured DESC, preached_on DESC, id DESC' : null),
   filters: {
     status: status2('is_published', 'published', 'draft'),
-    featured: (v) => (v === '1' ? ['is_featured = 1'] : null),
-    series: (v) => ['series = ?', [v]],
+    featured: (v) => (v === '1' ? 'is_featured = 1' : null),
+    series: (v, add) => `series = ${add(v)}`,
   },
   toggle: { field: 'is_published', on: 'Published', off: 'Unpublished' },
 });
 
-const today = "date('now')";
 const events = crud({
-  table: 'events', resource: 'events', label: 'event',
+  table: 'events', label: 'event',
   spec: {
     name: { type: 'text', max: 200, required: true, label: 'event name' },
     description: { type: 'long', max: 5000 },
@@ -171,8 +173,8 @@ const events = crud({
   order: (q) => (q.when === 'past' ? 'event_date DESC, start_time DESC' : q.when === 'upcoming' ? 'event_date ASC, start_time ASC' : 'event_date DESC, start_time DESC'),
   publicWhere: "status = 'published'",
   filters: {
-    status: (v) => (['draft', 'published', 'cancelled'].includes(v) ? ['status = ?', [v]] : null),
-    when: (v) => (v === 'upcoming' ? [`event_date >= ${today}`] : v === 'past' ? [`event_date < ${today}`] : null),
+    status: (v, add) => (['draft', 'published', 'cancelled'].includes(v) ? `status = ${add(v)}` : null),
+    when: (v) => (v === 'upcoming' ? `event_date >= ${TODAY}` : v === 'past' ? `event_date < ${TODAY}` : null),
   },
   beforeSave(v, existing) {
     const s = 'start_time' in v ? v.start_time : existing && existing.start_time;
@@ -182,7 +184,7 @@ const events = crud({
 });
 
 const ministries = crud({
-  table: 'ministries', resource: 'ministries', label: 'ministry', orderable: true,
+  table: 'ministries', label: 'ministry', orderable: true,
   spec: {
     name: { type: 'text', max: 120, required: true, label: 'ministry name' },
     description: { type: 'long', max: 2000 },
@@ -202,7 +204,7 @@ const ministries = crud({
 });
 
 const leaders = crud({
-  table: 'leaders', resource: 'leaders', label: 'leader', orderable: true,
+  table: 'leaders', label: 'leader', orderable: true,
   spec: {
     name: { type: 'text', max: 120, required: true },
     position: { type: 'text', max: 120, label: 'position' },
@@ -221,7 +223,7 @@ const leaders = crud({
 });
 
 const pillars = crud({
-  table: 'vision_pillars', resource: 'pillars', label: (r) => (r.section === 'core_value' ? 'core value' : 'vision pillar'),
+  table: 'vision_pillars', label: (r) => (r.section === 'core_value' ? 'core value' : 'vision pillar'),
   orderable: true,
   spec: {
     section: { type: 'enum', values: ['pillar', 'core_value'], default: 'pillar' },
@@ -235,7 +237,7 @@ const pillars = crud({
   order: 'section, display_order, id',
   publicWhere: 'is_active = 1',
   filters: {
-    section: (v) => (['pillar', 'core_value'].includes(v) ? ['section = ?', [v]] : null),
+    section: (v, add) => (['pillar', 'core_value'].includes(v) ? `section = ${add(v)}` : null),
     status: status2('is_active', 'active', 'disabled'),
   },
   toggle: { field: 'is_active', on: 'Enabled', off: 'Disabled' },

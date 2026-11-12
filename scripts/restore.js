@@ -1,36 +1,23 @@
 'use strict';
 /**
- * npm run restore -- path/to/wod.db [path/to/uploads-folder]
- * STOP the server first. The current database is kept as wod.db.before-restore-<time> next to it.
+ * npm run restore -- path/to/wod-backup-....json [--replace] [--dry-run]
+ * Loads a JSON backup (made by "npm run backup" or the dashboard) into the database.
+ * By default it REFUSES if the database already has data. --replace wipes it first.
  */
 const fs = require('fs');
-const path = require('path');
-const Database = require('better-sqlite3');
-const { config } = require('../server/config');
+const db = require('../server/db');
+const { importData } = require('./lib/importer');
 
-const [src, uploads] = process.argv.slice(2).filter((a) => !a.startsWith('--'));
+const file = process.argv.slice(2).find((a) => !a.startsWith('--'));
 const fail = (m) => { console.error('Error: ' + m); process.exit(1); };
-if (!src || !fs.existsSync(src)) fail('Usage: npm run restore -- <backup wod.db> [<backup uploads folder>]');
+if (!file || !fs.existsSync(file)) fail('Usage: npm run restore -- <backup.json> [--replace] [--dry-run]');
 
-const t = new Database(src, { readonly: true, fileMustExist: true });
-try {
-  if (t.pragma('integrity_check', { simple: true }) !== 'ok') fail('That file failed the SQLite integrity check.');
-  if (!t.prepare("SELECT 1 FROM sqlite_master WHERE name = 'admins'").get()) fail('That file does not look like a WOD database.');
-} finally { t.close(); }
+let data;
+try { data = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { fail('That file is not valid JSON.'); }
+if (!data || data.format !== 'wod-backup-v1' || !data.tables) fail('That file does not look like a WOD backup.');
 
-fs.mkdirSync(path.dirname(config.databasePath), { recursive: true });
-if (fs.existsSync(config.databasePath)) {
-  const keep = `${config.databasePath}.before-restore-${Date.now()}`;
-  fs.copyFileSync(config.databasePath, keep);
-  console.log('Current database kept as: ' + keep);
-}
-for (const ext of ['-wal', '-shm']) fs.rmSync(config.databasePath + ext, { force: true });
-fs.copyFileSync(src, config.databasePath);
-console.log('Database restored to    : ' + config.databasePath);
-if (uploads) {
-  if (!fs.existsSync(uploads)) fail('Uploads folder not found: ' + uploads);
-  fs.mkdirSync(config.uploadDir, { recursive: true });
-  fs.cpSync(uploads, config.uploadDir, { recursive: true });
-  console.log('Uploads restored to     : ' + config.uploadDir);
-}
-console.log('Done. Start the server again.');
+(async () => {
+  await db.ensureSchema();
+  await importData(data.tables, { replace: process.argv.includes('--replace'), dryRun: process.argv.includes('--dry-run') });
+  await db.close();
+})().catch((e) => { console.error('\nRestore failed: ' + e.message); process.exit(1); });

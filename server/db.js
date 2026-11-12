@@ -1,215 +1,116 @@
 'use strict';
-const fs = require('fs');
-const path = require('path');
-const Database = require('better-sqlite3');
+/**
+ * PostgreSQL (Supabase) access for the whole server.
+ *
+ * - One shared connection pool (never create a pool per request).
+ * - All queries are parameterised ($1, $2 ...); user input is never concatenated into SQL.
+ * - Results keep the SAME shapes the SQLite version produced, so the admin dashboard and
+ *   public website need no changes:
+ *       * COUNT(*) etc. come back as JavaScript numbers, not strings
+ *       * DATE columns come back as "YYYY-MM-DD"
+ *       * timestamps come back as "YYYY-MM-DD HH:MM:SS" (UTC)
+ */
+const { Pool, types } = require('pg');
 const { config } = require('./config');
 
-let db;
+/* ---------------------------- result-shape parsers ---------------------------- */
+types.setTypeParser(20, (v) => parseInt(v, 10)); // bigint (COUNT, MAX ...) -> number
+types.setTypeParser(1082, (v) => v); // date -> 'YYYY-MM-DD'
+const formatTs = (v) => {
+  // Postgres sends e.g. "2026-10-02 07:23:24.123456+00"; normalise the offset so JS can parse it.
+  const d = new Date(v.replace(' ', 'T').replace(/([+-]\d\d)$/, '$1:00'));
+  return Number.isNaN(d.getTime()) ? v : d.toISOString().slice(0, 19).replace('T', ' ');
+};
+types.setTypeParser(1184, formatTs); // timestamptz
+types.setTypeParser(1114, (v) => v.slice(0, 19)); // timestamp (already UTC in our schema if ever used)
 
-const SCHEMA = `
-CREATE TABLE IF NOT EXISTS meta (
-  key TEXT PRIMARY KEY,
-  value TEXT
-);
+/* -------------------------------- connection -------------------------------- */
+let pool = null;
 
-CREATE TABLE IF NOT EXISTS admins (
-  id            INTEGER PRIMARY KEY AUTOINCREMENT,
-  name          TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 120),
-  email         TEXT NOT NULL UNIQUE COLLATE NOCASE,
-  password_hash TEXT NOT NULL,
-  role          TEXT NOT NULL DEFAULT 'admin' CHECK (role = 'admin'),
-  is_active     INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0,1)),
-  last_login_at TEXT,
-  created_at    TEXT NOT NULL DEFAULT (datetime('now')),
-  updated_at    TEXT NOT NULL DEFAULT (datetime('now'))
-);
-
-CREATE TABLE IF NOT EXISTS sessions (
-  id         TEXT PRIMARY KEY,               -- SHA-256 of the cookie token (raw token is never stored)
-  admin_id   INTEGER NOT NULL REFERENCES admins(id) ON DELETE CASCADE,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  expires_at TEXT NOT NULL,
-  ip         TEXT,
-  user_agent TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_sessions_admin ON sessions(admin_id);
-CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
-
-CREATE TABLE IF NOT EXISTS sermons (
-  id            INTEGER PRIMARY KEY AUTOINCREMENT,
-  title         TEXT NOT NULL,
-  speaker       TEXT NOT NULL DEFAULT '',
-  preached_on   TEXT NOT NULL,               -- YYYY-MM-DD
-  duration      TEXT NOT NULL DEFAULT '',    -- free text, e.g. "48 min"
-  description   TEXT NOT NULL DEFAULT '',
-  series        TEXT NOT NULL DEFAULT '',
-  thumbnail_url TEXT NOT NULL DEFAULT '',
-  video_url     TEXT NOT NULL DEFAULT '',
-  audio_url     TEXT NOT NULL DEFAULT '',
-  is_featured   INTEGER NOT NULL DEFAULT 0 CHECK (is_featured IN (0,1)),
-  is_published  INTEGER NOT NULL DEFAULT 1 CHECK (is_published IN (0,1)),
-  created_by    INTEGER REFERENCES admins(id) ON DELETE SET NULL,
-  created_at    TEXT NOT NULL DEFAULT (datetime('now')),
-  updated_at    TEXT NOT NULL DEFAULT (datetime('now'))
-);
-CREATE INDEX IF NOT EXISTS idx_sermons_date ON sermons(preached_on DESC);
-CREATE INDEX IF NOT EXISTS idx_sermons_pub ON sermons(is_published, is_featured);
-
-CREATE TABLE IF NOT EXISTS events (
-  id               INTEGER PRIMARY KEY AUTOINCREMENT,
-  name             TEXT NOT NULL,
-  description      TEXT NOT NULL DEFAULT '',
-  event_date       TEXT NOT NULL,            -- YYYY-MM-DD
-  start_time       TEXT NOT NULL DEFAULT '', -- HH:MM (optional)
-  end_time         TEXT NOT NULL DEFAULT '', -- HH:MM (optional)
-  extra_info       TEXT NOT NULL DEFAULT '', -- free text shown after the location, e.g. "After 9:30 AM Service"
-  location         TEXT NOT NULL DEFAULT '',
-  category         TEXT NOT NULL DEFAULT '', -- badge text, e.g. Youth, Outreach
-  image_url        TEXT NOT NULL DEFAULT '',
-  registration_url TEXT NOT NULL DEFAULT '',
-  status           TEXT NOT NULL DEFAULT 'published' CHECK (status IN ('draft','published','cancelled')),
-  created_by       INTEGER REFERENCES admins(id) ON DELETE SET NULL,
-  created_at       TEXT NOT NULL DEFAULT (datetime('now')),
-  updated_at       TEXT NOT NULL DEFAULT (datetime('now'))
-);
-CREATE INDEX IF NOT EXISTS idx_events_date ON events(event_date);
-CREATE INDEX IF NOT EXISTS idx_events_status ON events(status);
-
-CREATE TABLE IF NOT EXISTS ministries (
-  id            INTEGER PRIMARY KEY AUTOINCREMENT,
-  name          TEXT NOT NULL,
-  description   TEXT NOT NULL DEFAULT '',
-  icon          TEXT NOT NULL DEFAULT '',    -- emoji shown on the website card
-  image_url     TEXT NOT NULL DEFAULT '',
-  leader_name   TEXT NOT NULL DEFAULT '',
-  meeting_info  TEXT NOT NULL DEFAULT '',
-  contact_info  TEXT NOT NULL DEFAULT '',
-  display_order INTEGER NOT NULL DEFAULT 0,
-  is_active     INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0,1)),
-  created_at    TEXT NOT NULL DEFAULT (datetime('now')),
-  updated_at    TEXT NOT NULL DEFAULT (datetime('now'))
-);
-CREATE INDEX IF NOT EXISTS idx_ministries_order ON ministries(display_order);
-
-CREATE TABLE IF NOT EXISTS leaders (
-  id            INTEGER PRIMARY KEY AUTOINCREMENT,
-  name          TEXT NOT NULL,
-  position      TEXT NOT NULL DEFAULT '',
-  bio           TEXT NOT NULL DEFAULT '',
-  image_url     TEXT NOT NULL DEFAULT '',
-  social_links  TEXT NOT NULL DEFAULT '{}',  -- JSON object: {facebook, instagram, x, youtube, website}
-  display_order INTEGER NOT NULL DEFAULT 0,
-  is_active     INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0,1)),
-  created_at    TEXT NOT NULL DEFAULT (datetime('now')),
-  updated_at    TEXT NOT NULL DEFAULT (datetime('now'))
-);
-CREATE INDEX IF NOT EXISTS idx_leaders_order ON leaders(display_order);
-
-CREATE TABLE IF NOT EXISTS gallery (
-  id            INTEGER PRIMARY KEY AUTOINCREMENT,
-  caption       TEXT NOT NULL DEFAULT '',
-  category      TEXT NOT NULL DEFAULT '',
-  image_url     TEXT NOT NULL,
-  file_name     TEXT NOT NULL DEFAULT '',
-  mime_type     TEXT NOT NULL DEFAULT '',
-  size_bytes    INTEGER NOT NULL DEFAULT 0,
-  display_order INTEGER NOT NULL DEFAULT 0,
-  is_active     INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0,1)),
-  uploaded_by   INTEGER REFERENCES admins(id) ON DELETE SET NULL,
-  created_at    TEXT NOT NULL DEFAULT (datetime('now')),
-  updated_at    TEXT NOT NULL DEFAULT (datetime('now'))
-);
-CREATE INDEX IF NOT EXISTS idx_gallery_order ON gallery(display_order, id DESC);
-
-CREATE TABLE IF NOT EXISTS contact_messages (
-  id         INTEGER PRIMARY KEY AUTOINCREMENT,
-  name       TEXT NOT NULL,
-  email      TEXT NOT NULL,
-  phone      TEXT NOT NULL DEFAULT '',
-  subject    TEXT NOT NULL DEFAULT '',
-  message    TEXT NOT NULL,
-  is_read    INTEGER NOT NULL DEFAULT 0 CHECK (is_read IN (0,1)),
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
-CREATE INDEX IF NOT EXISTS idx_messages_read ON contact_messages(is_read, created_at DESC);
-
-CREATE TABLE IF NOT EXISTS homepage_content (
-  key        TEXT PRIMARY KEY,
-  value      TEXT NOT NULL DEFAULT '',
-  updated_by INTEGER REFERENCES admins(id) ON DELETE SET NULL,
-  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
-
--- section = 'pillar' (homepage vision strip) or 'core_value' (About page core values)
-CREATE TABLE IF NOT EXISTS vision_pillars (
-  id            INTEGER PRIMARY KEY AUTOINCREMENT,
-  section       TEXT NOT NULL DEFAULT 'pillar' CHECK (section IN ('pillar','core_value')),
-  icon          TEXT NOT NULL DEFAULT '',
-  title         TEXT NOT NULL,
-  description   TEXT NOT NULL DEFAULT '',
-  display_order INTEGER NOT NULL DEFAULT 0,
-  is_active     INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0,1)),
-  created_at    TEXT NOT NULL DEFAULT (datetime('now')),
-  updated_at    TEXT NOT NULL DEFAULT (datetime('now'))
-);
-CREATE INDEX IF NOT EXISTS idx_pillars_order ON vision_pillars(section, display_order);
-
-CREATE TABLE IF NOT EXISTS giving_settings (
-  key        TEXT PRIMARY KEY,
-  value      TEXT NOT NULL DEFAULT '',       -- plain text, or JSON for list values
-  updated_by INTEGER REFERENCES admins(id) ON DELETE SET NULL,
-  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
-
-CREATE TABLE IF NOT EXISTS social_links (
-  id         INTEGER PRIMARY KEY AUTOINCREMENT,
-  platform   TEXT NOT NULL UNIQUE CHECK (platform IN ('facebook','instagram','youtube','x')),
-  url        TEXT NOT NULL DEFAULT '',
-  is_active  INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0,1)),
-  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
-
-CREATE TABLE IF NOT EXISTS site_settings (
-  key        TEXT PRIMARY KEY,
-  value      TEXT NOT NULL DEFAULT '',
-  updated_by INTEGER REFERENCES admins(id) ON DELETE SET NULL,
-  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
-
--- admin_name / admin_email are snapshots so history survives even if an admin is deleted
-CREATE TABLE IF NOT EXISTS activity_logs (
-  id          INTEGER PRIMARY KEY AUTOINCREMENT,
-  admin_id    INTEGER REFERENCES admins(id) ON DELETE SET NULL,
-  admin_name  TEXT NOT NULL DEFAULT '',
-  admin_email TEXT NOT NULL DEFAULT '',
-  action      TEXT NOT NULL,
-  resource    TEXT NOT NULL DEFAULT '',
-  resource_id TEXT NOT NULL DEFAULT '',
-  details     TEXT NOT NULL DEFAULT '',
-  ip          TEXT NOT NULL DEFAULT '',
-  created_at  TEXT NOT NULL DEFAULT (datetime('now'))
-);
-CREATE INDEX IF NOT EXISTS idx_activity_created ON activity_logs(created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_activity_admin ON activity_logs(admin_id);
-`;
-
-function open() {
-  if (db) return db;
-  fs.mkdirSync(path.dirname(config.databasePath), { recursive: true });
-  db = new Database(config.databasePath);
-  db.pragma('journal_mode = WAL');
-  db.pragma('foreign_keys = ON');
-  db.pragma('busy_timeout = 5000');
-  db.exec(SCHEMA);
-  return db;
+function sslOption(url) {
+  if (config.databaseSsl === 'false' || config.databaseSsl === '0' || config.databaseSsl === 'off') return false;
+  if (config.databaseCaCert) return { ca: config.databaseCaCert, rejectUnauthorized: true };
+  const host = (url.hostname || '').toLowerCase();
+  if (host === 'localhost' || host === '127.0.0.1' || host === '::1') return false;
+  // Supabase's pooler certificate is issued by Supabase's own CA, which Node does not know by default.
+  // The connection is still ENCRYPTED. To also verify the server identity, set DATABASE_CA_CERT.
+  return { rejectUnauthorized: false };
 }
 
-function close() { if (db) { db.close(); db = null; } }
+function getPool() {
+  if (pool) return pool;
+  let url;
+  try { url = new URL(config.databaseUrl); } catch {
+    throw new Error('DATABASE_URL could not be read. If your database password contains characters like @ # / ? % : please change the password to letters and numbers only (Supabase -> Project Settings -> Database -> Reset database password), then paste the connection string again.');
+  }
+  // We choose the TLS behaviour ourselves (see sslOption), so drop any ?sslmode=... from the URL.
+  url.searchParams.delete('sslmode');
+  if (config.databaseSchema && !/^[a-z_][a-z0-9_]*$/i.test(config.databaseSchema)) throw new Error('DB_SCHEMA is not a valid schema name.');
+  pool = new Pool({
+    connectionString: url.toString(),
+    // DB_SCHEMA is an advanced/testing option (default: Supabase's normal "public" schema)
+    ...(config.databaseSchema ? { options: `-c search_path=${config.databaseSchema}` } : {}),
+    ssl: sslOption(url),
+    max: parseInt(process.env.DB_POOL_MAX, 10) || 10,
+    idleTimeoutMillis: 30000,
+    connectionTimeoutMillis: 15000,
+    keepAlive: true,
+  });
+  // An idle connection can be dropped by Supabase (restart/pause). Without this handler Node would crash.
+  pool.on('error', (err) => console.error('[db] idle connection error:', err.message));
+  return pool;
+}
 
-// Lazy proxy: requiring this module never touches the disk. The database file is only opened/created
-// after initialize() has verified that the storage location is safe (see server/init.js).
-const dbProxy = new Proxy({}, {
-  get(_, prop) { const d = open(); const v = d[prop]; return typeof v === 'function' ? v.bind(d) : v; },
-});
+/** Builds { query, all, get, run } on top of anything that has .query() (the pool or a transaction client). */
+function api(exec) {
+  const query = (text, params) => exec.query(text, params);
+  return {
+    query,
+    all: async (text, params) => (await query(text, params)).rows,
+    get: async (text, params) => (await query(text, params)).rows[0],
+    run: async (text, params) => query(text, params),
+  };
+}
 
-module.exports = { open, close, db: dbProxy };
+const base = {
+  query: (t, p) => getPool().query(t, p),
+};
+const root = api(base);
+
+/** Runs fn(tx) inside a transaction. Rolls back automatically if fn throws. */
+async function tx(fn) {
+  const client = await getPool().connect();
+  try {
+    await client.query('BEGIN');
+    const out = await fn(api(client));
+    await client.query('COMMIT');
+    return out;
+  } catch (e) {
+    try { await client.query('ROLLBACK'); } catch { /* connection already gone */ }
+    throw e;
+  } finally { client.release(); }
+}
+
+/** Checks that the tables exist; gives a clear instruction if they do not. */
+async function ensureSchema() {
+  const r = await root.get("SELECT to_regclass('admins') AS a, to_regclass('sermons') AS s, to_regclass('sessions') AS x");
+  if (!r || !r.a || !r.s || !r.x) {
+    const e = new Error('The database tables do not exist yet. Open Supabase -> SQL Editor, paste the contents of supabase/schema.sql, and click Run. (Or run "npm run setup" on your computer.) Then restart.');
+    e.code = 'WOD_NO_SCHEMA';
+    throw e;
+  }
+}
+
+/** Fast connectivity check used by /api/health. */
+async function ping(timeoutMs = 4000) {
+  let timer;
+  const timeout = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('database check timed out')), timeoutMs); });
+  try { await Promise.race([root.query('SELECT 1'), timeout]); } finally { clearTimeout(timer); }
+}
+
+async function close() { if (pool) { const p = pool; pool = null; await p.end().catch(() => {}); } }
+
+// SQL fragment: today's date in UTC (Ghana is UTC+0, so this is "today" for the church).
+const TODAY = "(now() at time zone 'utc')::date";
+
+module.exports = { ...root, tx, ensureSchema, ping, close, getPool, TODAY };

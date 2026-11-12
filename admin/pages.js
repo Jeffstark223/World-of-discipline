@@ -21,8 +21,8 @@
       ['Gallery items', s.gallery, '#/gallery'], ['Unread messages', s.unread_messages, '#/messages', s.unread_messages > 0], ['Active administrators', s.active_admins, '#/admins']];
     const st = d.storage;
     const banner = st.status === 'not_persistent'
-      ? `<div class="banner danger" role="alert"><div>${icon('x')}</div><div><b>Data storage is not persistent</b>Anything you add can be lost when the server restarts or redeploys. ${esc(st.problems[0] || '')} See the README section “Deploying to Render”, or check Settings → Data and storage.</div></div>`
-      : st.status === 'local' ? `<div class="banner warn"><div>${icon('settings')}</div><div><b>Running with local storage</b>This is fine for testing on a computer. Before going live on Render, follow the README to attach a Persistent Disk.</div></div>` : '';
+      ? `<div class="banner danger" role="alert"><div>${icon('x')}</div><div><b>File storage is not permanent</b>Uploaded images could be lost when the server restarts. ${esc(st.problems[0] || '')} See the README section “Deploying to Render”, or check Settings → Data and storage.</div></div>`
+      : st.status === 'local' ? `<div class="banner warn"><div>${icon('settings')}</div><div><b>Running with local file storage</b>This is fine for testing on a computer. On the live website, uploads are saved to Supabase Storage (set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY).</div></div>` : '';
     box.innerHTML = `${banner}
       <div class="stats">${cards.map(([l, n, href, alert]) => `<a class="card stat ${alert ? 'alert' : ''}" href="${href}"><div class="n">${n}</div><div class="l">${l}</div></a>`).join('')}</div>
       <div class="card card-pad" style="margin-bottom:1.25rem"><h2>Quick actions</h2><div class="actions-row" style="margin-top:.8rem">
@@ -395,10 +395,10 @@
       <form class="card card-pad" data-pw novalidate><h2>Change your password</h2><p class="desc">You will stay signed in here; other devices are signed out.</p><div class="inline-error" data-top hidden></div>
         ${formHTML([{ name: 'current_password', label: 'Current password', type: 'password', required: true, max: 200 }, { name: 'new_password', label: 'New password', type: 'password', required: true, max: 200, help: 'At least 10 characters, with letters and numbers.' }, { name: 'confirm', label: 'Repeat new password', type: 'password', required: true, max: 200 }], {}, 'p')}<button class="btn btn-primary" type="submit">Change password</button></form>
       <div class="card card-pad"><h2>Data and storage</h2><p class="desc">Where WOD’s content is kept, and how to keep it safe.</p>
-        <div class="banner ${ok ? 'ok' : storage.status === 'local' ? 'warn' : 'danger'}"><div>${icon(ok ? 'check' : 'x')}</div><div><b>${ok ? 'Stored on a separate mounted disk' : storage.status === 'local' ? 'Local storage (development)' : 'Not persistent — data can be lost'}</b>${ok ? 'The database and uploads are on a different disk from the application. Confirm in the Render dashboard that this is your Persistent Disk.' : storage.status === 'local' ? 'Fine for testing on a computer. Not suitable for Render without a Persistent Disk.' : esc(storage.problems.join(' '))}</div></div>
-        <dl class="dl"><dt>Database file</dt><dd>${esc(storage.databasePath)}</dd><dt>Uploads folder</dt><dd>${esc(storage.uploadDir)}</dd></dl>
-        <div style="margin-top:1.2rem"><a class="btn btn-ghost" href="/api/settings/backup" download>${icon('download')} Download database backup</a></div>
-        <p class="desc" style="margin-top:.8rem">The backup contains all content, messages and administrator accounts (passwords are stored as one-way hashes). Keep it private. Uploaded images are backed up separately — see the README.</p></div></div>`;
+        <div class="banner ${ok ? 'ok' : storage.status === 'local' ? 'warn' : 'danger'}"><div>${icon(ok ? 'check' : 'x')}</div><div><b>${ok ? 'Permanent storage (Supabase)' : storage.status === 'local' ? 'Local file storage (development)' : 'File storage is not permanent'}</b>${ok ? 'Content is kept in a Supabase PostgreSQL database and uploaded images, audio and video in Supabase Storage. They survive restarts and redeploys.' : storage.status === 'local' ? 'Fine for testing on a computer. The live website must use Supabase Storage.' : esc(storage.problems.join(' '))}</div></div>
+        <dl class="dl"><dt>Database</dt><dd>${esc(storage.database)}</dd><dt>Uploads</dt><dd>${esc(storage.uploads)}</dd></dl>
+        <div style="margin-top:1.2rem"><a class="btn btn-ghost" href="/api/settings/backup" download>${icon('download')} Download data backup</a></div>
+        <p class="desc" style="margin-top:.8rem">The backup (a .json file) contains all content, messages and administrator accounts (passwords are stored as one-way hashes). Keep it private. Uploaded files stay in Supabase Storage and are not part of this file.</div></div>`;
     const handle = (sel, fields, send, done) => {
       const f = $(sel, box), top = $('[data-top]', f);
       f.addEventListener('submit', async (e) => {
