@@ -86,7 +86,10 @@ router.get('/public/site', async (req, res) => {
     readKV('homepage_content'), pillarRows('pillar'), pillarRows('core_value'), givingPublic(),
     socialPublic(false), readKV('site_settings'), db.get('SELECT COUNT(*)::int AS c FROM gallery WHERE is_active = 1'),
   ]);
-  res.json({ content, pillars, core_values, giving, social, settings, has_gallery: g.c > 0 });
+  // additive: lets the public nav show a "Bookshop" link once at least one book is published (only after migration 002)
+  let has_books = false;
+  try { if (await require('../ext/guard').isReady()) has_books = (await db.get('SELECT COUNT(*)::int AS c FROM books WHERE is_published = 1 AND deleted_at IS NULL')).c > 0; } catch { /* ignore */ }
+  res.json({ content, pillars, core_values, giving, social, settings, has_gallery: g.c > 0, has_books });
 });
 
 /* ---------- homepage ---------- */

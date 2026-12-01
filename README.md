@@ -93,3 +93,10 @@ scripts/             setup, backup, restore, migration, checks, tests
 public/              website (nav.css + nav.js = shared navigation)    admin/  dashboard
 docs/DEPLOYMENT_GUIDE.md   step-by-step deployment for beginners
 ```
+
+## Secretariat, Registrations and Bookshop (added later)
+A separate **Secretariat workspace** (`/secretariat/`), a dynamic **registration** system (`/register/<programme>`), a public **Bookshop** and a
+provider-independent **payment framework** were added on top of this project. Everything is documented in
+**[docs/SECRETARIAT_BOOKSHOP_GUIDE.md](docs/SECRETARIAT_BOOKSHOP_GUIDE.md)** (install safely, create the first Secretariat Lead, use it, roll back).
+New commands: `npm run migrate`, `npm run create-secretariat`, `npm run reset-secretariat-password`, `npm run create-patria`, `npm run test:extension`.
+The database change is one additive migration: `supabase/migrations/002_secretariat_registrations_bookshop.sql` (with a matching `_DOWN.sql`).

@@ -21,3 +21,5 @@ services:
         sync: false
       - key: SETUP_TOKEN            # a secret code you invent, to create the first admin in the browser
         sync: false
+      - key: SECRETARIAT_SETUP_TOKEN # optional: a different secret code for creating the first Secretariat Lead
+        sync: false

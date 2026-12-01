@@ -440,7 +440,7 @@
 
   /* ================= shell: nav, router, boot ================= */
   const NAV = [['dashboard', 'Dashboard', 'dashboard'], ['homepage', 'Homepage', 'home'], ['sermons', 'Sermons', 'mic'], ['events', 'Events', 'calendar'], ['ministries', 'Ministries', 'users'], ['leadership', 'Leadership', 'user'],
-    ['gallery', 'Gallery', 'image'], ['messages', 'Messages', 'mail'], ['giving', 'Giving', 'heart'], ['admins', 'Admins', 'shield'], ['settings', 'Settings', 'settings'], ['activity', 'Activity log', 'list']];
+    ['gallery', 'Gallery', 'image'], ['messages', 'Messages', 'mail'], ['giving', 'Giving', 'heart'], ['registrations', 'Registrations', 'clipcheck'], ['bookshop', 'Bookshop', 'book'], ['admins', 'Admins', 'shield'], ['settings', 'Settings', 'settings'], ['activity', 'Activity log', 'list']];
   function setUnread(n) { W.state.unread = n; const b = $('#nav [data-badge]'); if (b) { b.textContent = n; b.hidden = !n; } }
   function buildNav() {
     $('#nav').innerHTML = NAV.map(([k, l, i]) => `<a href="#/${k}" data-k="${k}">${icon(i)}<span>${l}</span>${k === 'messages' ? '<span class="badge-count" data-badge hidden></span>' : ''}</a>`).join('') + `<div class="sep"></div><button type="button" id="logout">${icon('logout')}<span>Log out</span></button>`;

@@ -1,7 +1,9 @@
 /* WOD Admin — core (helpers, UI primitives, form builder, generic resource list, router) */
 (() => {
   'use strict';
-  const W = (window.WOD = { pages: {}, state: { admin: null, unread: 0 } });
+  const W = (window.WOD = { pages: {}, state: { admin: null, unread: 0 },
+    // Endpoints can be overridden (the Secretariat workspace reuses this toolkit with its own login and upload URLs)
+    cfg: Object.assign({ loginUrl: '/admin/login.html', loginApi: '/api/auth/login', imageUpload: '/api/upload', fileUpload: '' }, window.WOD_CFG || {}) });
 
   /* ---------- helpers ---------- */
   const $ = (s, r = document) => r.querySelector(s);
@@ -36,6 +38,11 @@
     up: '<path d="M12 19V5M5 12l7-7 7 7"/>', down: '<path d="M12 5v14M19 12l-7 7-7-7"/>',
     check: '<path d="M20 6L9 17l-5-5"/>', x: '<path d="M18 6L6 18M6 6l12 12"/>', menu: '<path d="M3 6h18M3 12h18M3 18h18"/>',
     upload: '<path d="M12 16V4M6 10l6-6 6 6M4 20h16"/>', download: '<path d="M12 4v12M6 10l6 6 6-6M4 20h16"/>',
+    book: '<path d="M4 4.5A2.5 2.5 0 016.5 2H20v17H6.5A2.5 2.5 0 004 21.5z"/><path d="M4 21.5V4.5M8 7h8"/>', clipboard: '<rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V3h6v1M9 11h6M9 15h4"/>',
+    file: '<path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>', lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/>',
+    archive: '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 001 1h12a1 1 0 001-1V9M10 13h4"/>', clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    megaphone: '<path d="M3 11v2a1 1 0 001 1h3l8 4V6L7 10H4a1 1 0 00-1 1zM19 9a4 4 0 010 6"/>', link: '<path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1"/>',
+    coins: '<circle cx="9" cy="9" r="6"/><path d="M15 9.3A6 6 0 1121 15a6 6 0 01-6 6M7 9h4"/>', clipcheck: '<rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V3h6v1M9 13l2 2 4-4"/>',
     power: '<path d="M12 3v9M6.4 6.4a8 8 0 1011.2 0"/>', ext: '<path d="M14 3h7v7M21 3l-9 9M19 14v6H4V5h6"/>',
   };
   const icon = (n) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n] || ''}</svg>`;
@@ -49,8 +56,8 @@
     let res;
     try { res = await fetch(url, opt); } catch { const e = new Error('Could not reach the server. Check your connection and try again.'); e.network = true; throw e; }
     const data = await res.json().catch(() => ({}));
-    if (res.status === 401 && !url.startsWith('/api/auth/login')) { location.replace('/admin/login.html'); throw new Error('Your session has ended. Please sign in again.'); }
-    if (!res.ok) { const e = new Error(data.error || `Request failed (${res.status})`); e.status = res.status; e.fields = data.fields; throw e; }
+    if (res.status === 401 && !url.startsWith(W.cfg.loginApi)) { location.replace(W.cfg.loginUrl); throw new Error('Your session has ended. Please sign in again.'); }
+    if (!res.ok) { const e = new Error(data.error || `Request failed (${res.status})`); e.status = res.status; e.fields = data.fields; e.data = data; throw e; }
     return data;
   }
   W.api = api;
@@ -171,7 +178,7 @@
         const end = () => { box.classList.remove('uploading'); up.disabled = false; file.value = ''; };
         xhr.onload = () => {
           let j = {}; try { j = JSON.parse(xhr.responseText); } catch { /* not json */ }
-          if (xhr.status === 401) return location.replace('/admin/login.html');
+          if (xhr.status === 401) return location.replace(W.cfg.loginUrl);
           end();
           if (xhr.status === 201) { txt.value = j.url; bar.style.width = '100%'; label.textContent = `Uploaded: ${j.file_name} (${(j.size_bytes / 1048576).toFixed(1)} MB)`; toast(`${cap(box.dataset.kind)} file uploaded`); }
           else { prog.hidden = true; toast(j.error || `Upload failed (${xhr.status}).`, 'err'); }
@@ -193,7 +200,7 @@
         if (!file.files[0]) return;
         const fd = new FormData(); fd.append('file', file.files[0]);
         up.disabled = true; up.classList.add('loading');
-        try { const r = await api('POST', '/api/upload', fd); txt.value = r.url; paint(); toast('Image uploaded'); }
+        try { const r = await api('POST', W.cfg.imageUpload, fd); txt.value = r.url; paint(); toast('Image uploaded'); }
         catch (e) { toast(e.message, 'err'); }
         up.disabled = false; up.classList.remove('loading'); file.value = '';
       };
@@ -240,7 +247,7 @@
     const filters = (cfg.filters || []).map((f) => `<select class="input" data-filter="${f.name}" aria-label="${esc(f.label)}">${f.options.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('')}</select>`).join('');
     box.innerHTML = `${cfg.intro ? `<p class="desc" style="margin-bottom:1rem;color:var(--muted)">${esc(cfg.intro)}</p>` : ''}
       <div class="toolbar">${cfg.compact ? '' : `<div class="search">${icon('search')}<input class="input" type="search" placeholder="${esc(cfg.searchPlaceholder || 'Search')}" aria-label="Search" data-q /></div>${filters}`}
-      <span class="grow"></span><button class="btn btn-primary" data-add>${icon('plus')} ${esc(cfg.addLabel || 'Add ' + cfg.singular)}</button></div>
+      <span class="grow"></span>${cfg.noAdd ? '' : `<button class="btn btn-primary" data-add>${icon('plus')} ${esc(cfg.addLabel || 'Add ' + cfg.singular)}</button>`}</div>
       <div class="card table-card" data-tbl></div><div data-pg-box></div>`;
     const tbl = $('[data-tbl]', box), pg = $('[data-pg-box]', box);
     const filtering = () => !!st.q || Object.values(st.f).some(Boolean);
@@ -257,33 +264,38 @@
     function draw() {
       if (!st.rows.length) {
         tbl.innerHTML = filtering() ? empty('search', 'Nothing matches your search', 'Try different words or clear the filters.')
-          : empty(cfg.emptyIcon || 'plus', `No ${cfg.plural || cfg.singular + 's'} yet`, cfg.emptyText || `Add your first ${cfg.singular} to get started.`, `<button class="btn btn-primary" data-add>${icon('plus')} Add ${esc(cfg.singular)}</button>`);
+          : empty(cfg.emptyIcon || 'plus', `No ${cfg.plural || cfg.singular + 's'} yet`, cfg.emptyText || `Add your first ${cfg.singular} to get started.`, cfg.noAdd ? '' : `<button class="btn btn-primary" data-add>${icon('plus')} Add ${esc(cfg.singular)}</button>`);
         pg.innerHTML = ''; return;
       }
       const canMove = cfg.reorder && !filtering();
       tbl.innerHTML = `<table class="tbl"><thead><tr>${cfg.columns.map((c) => `<th>${esc(c.label)}</th>`).join('')}<th></th></tr></thead><tbody>${st.rows.map((r, i) => `<tr data-id="${r.id}">${cfg.columns.map((c, ci) => `<td class="${ci === 0 ? 'first' : ''}" data-label="${esc(c.label)}">${c.render(r, i)}</td>`).join('')}<td class="actions">
         ${cfg.reorder ? `<button class="icon-btn" data-act="up" aria-label="Move up" title="${canMove ? 'Move up' : 'Clear search and filters to reorder'}" ${!canMove || i === 0 ? 'disabled' : ''}>${icon('up')}</button><button class="icon-btn" data-act="down" aria-label="Move down" title="${canMove ? 'Move down' : 'Clear search and filters to reorder'}" ${!canMove || i === st.rows.length - 1 ? 'disabled' : ''}>${icon('down')}</button>` : ''}
         ${cfg.feature ? `<button class="icon-btn ${r[cfg.feature.field] ? 'on' : ''}" data-act="feature" aria-label="${r[cfg.feature.field] ? 'Remove from featured' : 'Feature'}" title="${r[cfg.feature.field] ? 'Featured — click to remove' : 'Feature'}">${icon('star')}</button>` : ''}
+        ${(cfg.rowActions || []).filter((a) => !a.show || a.show(r)).map((a) => `<button class="btn btn-ghost btn-sm" data-act="x:${esc(a.name)}" title="${esc(a.title || a.label)}">${a.icon ? icon(a.icon) + ' ' : ''}${esc(a.label)}</button>`).join('')}
         <button class="icon-btn" data-act="view" aria-label="View" title="View">${icon('eye')}</button>
-        <button class="icon-btn" data-act="edit" aria-label="Edit" title="Edit">${icon('edit')}</button>
+        ${!cfg.canEdit || cfg.canEdit(r) ? `<button class="icon-btn" data-act="edit" aria-label="Edit" title="Edit">${icon('edit')}</button>` : ''}
         ${cfg.toggle ? `<button class="btn btn-ghost btn-sm" data-act="toggle">${esc(cfg.toggle.isOn(r) ? cfg.toggle.offLabel : cfg.toggle.onLabel)}</button>` : ''}
-        <button class="icon-btn danger" data-act="delete" aria-label="Delete" title="Delete">${icon('trash')}</button></td></tr>`).join('')}</tbody></table>`;
+        ${cfg.noDelete ? '' : `<button class="icon-btn danger" data-act="delete" aria-label="Delete" title="Delete">${icon('trash')}</button>`}</td></tr>`).join('')}</tbody></table>`;
       pg.innerHTML = cfg.reorder ? '' : pager(st, cfg.singular);
     }
     const rowOf = (el) => st.rows.find((r) => r.id === Number(el.closest('tr').dataset.id));
 
-    function openForm(row) {
+    const fieldsOf = async () => (typeof cfg.fields === 'function' ? cfg.fields() : cfg.fields);
+    async function openForm(row) {
       const editing = !!row;
-      formModal({ title: editing ? `Edit ${cfg.singular}` : `Add ${cfg.singular}`, fields: cfg.fields, size: cfg.modalSize || '',
-        values: editing ? row : { ...(cfg.defaults ? cfg.defaults() : {}), ...(cfg.fixed && cfg.fixed.section ? { section: cfg.fixed.section } : {}) },
+      const fields = await fieldsOf();
+      formModal({ title: editing ? `Edit ${cfg.singular}` : `Add ${cfg.singular}`, fields, size: cfg.modalSize || '',
+        values: editing ? (cfg.toForm ? cfg.toForm(row) : row) : { ...(cfg.defaults ? cfg.defaults() : {}), ...(cfg.fixed && cfg.fixed.section ? { section: cfg.fixed.section } : {}) },
         submitText: editing ? 'Save changes' : `Add ${cfg.singular}`,
         async onSave(v) {
+          if (cfg.fromForm) v = cfg.fromForm(v, row);
           await api(editing ? 'PUT' : 'POST', editing ? `${cfg.endpoint}/${row.id}` : cfg.endpoint, v);
           toast(editing ? `${cap(cfg.singular)} saved` : `${cap(cfg.singular)} added`); load();
         } });
     }
-    function openView(row) {
-      const rows = cfg.fields.filter((f) => f.type !== 'hidden').map((f) => {
+    async function openView(row) {
+      if (cfg.view) return cfg.view(row, load);
+      const rows = (await fieldsOf()).filter((f) => f.type !== 'hidden').map((f) => {
         let v = row[f.name];
         if (f.type === 'checkbox') v = v ? 'Yes' : 'No';
         else if (f.type === 'select') v = (f.options.find(([o]) => o == v) || [, v])[1];
@@ -299,6 +311,7 @@
     }
     async function act(a, row) {
       try {
+        if (a.startsWith('x:')) { const ra = (cfg.rowActions || []).find((z) => z.name === a.slice(2)); if (ra) await ra.run(row, load); return; }
         if (a === 'edit') return openForm(row);
         if (a === 'view') return openView(row);
         if (a === 'toggle') {
@@ -338,4 +351,5 @@
   };
   const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
   W.cap = cap;
+  W.load = () => {};
 })();

@@ -21,6 +21,7 @@ const { config, configProblems } = require('../server/config');
   console.log(seeded ? 'Content  : first-run website content added' : 'Content  : already present');
   const admins = (await db.get('SELECT COUNT(*)::int AS c FROM admins')).c;
   console.log(`Admins   : ${admins}`);
+  console.log('\nTo add the Secretariat / Registrations / Bookshop tables run:  npm run migrate   (it is a separate, deliberate step).');
   if (!admins) console.log('\nNext: create an administrator with  npm run create-admin  (or use the browser setup page).');
   await db.close();
 })().catch((e) => { console.error('\nSetup failed: ' + e.message); process.exit(1); });

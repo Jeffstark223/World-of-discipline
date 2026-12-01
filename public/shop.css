@@ -1,0 +1,44 @@
+/* Bookshop + cart. Same teal identity as the rest of the site. */
+.bk-bar { display: flex; flex-wrap: wrap; gap: .8rem; align-items: end; margin-bottom: 1.6rem; }
+.bk-bar .f { display: grid; gap: .3rem; font-size: .85rem; color: #555; font-weight: 600; }
+.bk-bar .f.grow { flex: 1 1 260px; }
+.bk-bar input[type=search], .bk-bar select { font: inherit; font-size: 1rem; padding: .75rem 1rem; border: 1.5px solid #d9d9d9; border-radius: 12px; background: #fff; min-height: 48px; width: 100%; }
+.bk-bar input:focus, .bk-bar select:focus { outline: none; border-color: #2d7d7d; box-shadow: 0 0 0 4px rgba(45,125,125,.15); }
+.bk-check { display: flex; align-items: center; gap: .5rem; min-height: 48px; font-weight: 600; color: #333; cursor: pointer; }
+.bk-check input { width: 20px; height: 20px; accent-color: #2d7d7d; }
+.shop-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 1.4rem; }
+.bk-card { background: #fff; border-radius: 18px; box-shadow: 0 6px 24px rgba(0,0,0,.06); overflow: hidden; display: flex; flex-direction: column; transition: transform .2s, box-shadow .2s; }
+.bk-card:hover { transform: translateY(-3px); box-shadow: 0 12px 32px rgba(0,0,0,.1); }
+.bk-cover-btn { border: 0; padding: 0; background: #f1f1f1; cursor: pointer; display: block; width: 100%; }
+.bk-cover { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; display: block; background: #eee; }
+.bk-nocover { display: grid; place-items: center; background: linear-gradient(135deg, #2d7d7d, #1d5a5a); color: #fff; font-family: 'Playfair Display', Georgia, serif; font-size: 3.4rem; }
+.bk-body { padding: 1rem 1.1rem 1.2rem; display: flex; flex-direction: column; gap: .3rem; flex: 1; }
+.bk-cat { font-size: .72rem; letter-spacing: .1em; text-transform: uppercase; color: #2d7d7d; font-weight: 800; }
+.bk-title { margin: 0; font-family: 'Playfair Display', Georgia, serif; font-size: 1.12rem; line-height: 1.25; }
+.bk-title button { all: unset; cursor: pointer; } .bk-title button:hover { color: #2d7d7d; } .bk-title button:focus-visible, .bk-cover-btn:focus-visible { outline: 3px solid #2d7d7d; outline-offset: 2px; }
+.bk-author { margin: 0; color: #666; font-size: .9rem; }
+.bk-price { margin: .2rem 0 0; font-weight: 800; font-size: 1.15rem; color: #111; }
+.bk-stock { font-size: .82rem; font-weight: 700; color: #14563d; } .bk-stock.low { color: #8a5a00; } .bk-stock.out { color: #b3261e; }
+.bk-add { margin-top: auto; padding: .75rem 1rem; }
+.bk-empty { grid-column: 1 / -1; text-align: center; color: #666; padding: 3rem 1rem; }
+.shop-fab { position: fixed; right: 18px; bottom: 18px; z-index: 900; background: #2d7d7d; color: #fff; text-decoration: none; font-weight: 800; padding: .85rem 1.2rem; border-radius: 40px; box-shadow: 0 8px 24px rgba(0,0,0,.25); display: inline-flex; align-items: center; gap: .5rem; min-height: 48px; }
+.shop-fab[hidden] { display: none; } .shop-fab b { background: #fff; color: #2d7d7d; border-radius: 20px; padding: 0 .5rem; min-width: 1.5rem; text-align: center; }
+.shop-fab:focus-visible { outline: 3px solid #111; outline-offset: 3px; }
+#btt { bottom: 84px !important; }
+.bk-modal-back { position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 1200; display: grid; place-items: center; padding: 1rem; overflow-y: auto; }
+.bk-modal { background: #fff; border-radius: 20px; width: min(860px, 100%); padding: 1.6rem; position: relative; max-height: 92vh; overflow-y: auto; }
+.bk-x { position: absolute; top: .6rem; right: .8rem; width: 44px; height: 44px; border: 0; border-radius: 50%; background: #f1f1f1; font-size: 1.6rem; cursor: pointer; line-height: 1; }
+.bk-modal-grid { display: grid; grid-template-columns: 240px 1fr; gap: 1.6rem; } .bk-cover.big { border-radius: 14px; }
+.bk-modal h2 { margin: .2rem 0 .3rem; font-family: 'Playfair Display', Georgia, serif; } .bk-desc { white-space: pre-line; color: #444; line-height: 1.7; } .bk-isbn { color: #777; font-size: .85rem; }
+@media (max-width: 640px) { .bk-modal-grid { grid-template-columns: 1fr; } .bk-cover.big { max-width: 200px; margin: 0 auto; } .shop-grid { grid-template-columns: repeat(2, 1fr); gap: .9rem; } .bk-body { padding: .8rem; } .bk-title { font-size: 1rem; } }
+/* cart */
+.ct-grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 1.6rem; align-items: start; } .ct-h { margin: 0 0 1rem; font-family: 'Playfair Display', Georgia, serif; font-size: 1.4rem; }
+.ct-line { display: grid; grid-template-columns: 64px 1fr auto auto; gap: .9rem; align-items: center; padding: .9rem 0; border-bottom: 1px solid #eee; }
+.ct-line img, .ct-nocover { width: 64px; height: 84px; object-fit: cover; border-radius: 8px; background: #2d7d7d; color: #fff; display: grid; place-items: center; font-family: 'Playfair Display', Georgia, serif; font-size: 1.6rem; }
+.ct-info { display: grid; gap: .15rem; min-width: 0; } .ct-info span { color: #666; font-size: .88rem; } .ct-rm { all: unset; color: #b3261e; font-size: .85rem; cursor: pointer; text-decoration: underline; width: fit-content; padding: .3rem 0; } .ct-rm:focus-visible { outline: 3px solid #2d7d7d; }
+.ct-qty { display: inline-flex; align-items: center; border: 1.5px solid #d9d9d9; border-radius: 40px; overflow: hidden; }
+.ct-qty button { width: 44px; height: 44px; border: 0; background: #fff; font-size: 1.3rem; cursor: pointer; } .ct-qty button:hover:not(:disabled) { background: #eef6f6; } .ct-qty button:disabled { opacity: .35; cursor: not-allowed; }
+.ct-qty output { min-width: 2.2rem; text-align: center; font-weight: 800; } .ct-total { font-weight: 800; min-width: 5.5rem; text-align: right; }
+.ct-sum { display: flex; justify-content: space-between; padding: .6rem 0; } .ct-sum.big { font-size: 1.25rem; border-top: 2px solid #111; margin-top: .4rem; }
+.rcpt-dl { display: grid; grid-template-columns: 140px 1fr; gap: .4rem 1rem; margin: 1.2rem 0; } .rcpt-dl dt { color: #666; } .rcpt-dl dd { margin: 0; font-weight: 600; }
+@media (max-width: 860px) { .ct-grid { grid-template-columns: 1fr; } .ct-line { grid-template-columns: 56px 1fr auto; } .ct-total { grid-column: 3; grid-row: 1; } .ct-qty { grid-column: 2 / 4; justify-self: start; } .rcpt-dl { grid-template-columns: 1fr; gap: 0; } .rcpt-dl dd { margin-bottom: .6rem; } }

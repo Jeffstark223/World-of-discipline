@@ -18,6 +18,6 @@ if (!data || data.format !== 'wod-backup-v1' || !data.tables) fail('That file do
 
 (async () => {
   await db.ensureSchema();
-  await importData(data.tables, { replace: process.argv.includes('--replace'), dryRun: process.argv.includes('--dry-run') });
+  await importData(data.tables, { extension: data.extension || null, replace: process.argv.includes('--replace'), dryRun: process.argv.includes('--dry-run') });
   await db.close();
 })().catch((e) => { console.error('\nRestore failed: ' + e.message); process.exit(1); });

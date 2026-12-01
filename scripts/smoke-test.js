@@ -79,6 +79,10 @@ const fileForm = (name, buf, type, fields = {}, key = 'images') => { const fd = 
   await pg((c) => c.query(`CREATE SCHEMA ${SCHEMA}`)); schemas.push(SCHEMA);
   let r = spawnSync('node', ['scripts/setup.js'], { cwd: ROOT, env, encoding: 'utf8' });
   ok(r.status === 0 && /created from supabase\/schema.sql/.test(r.stdout), 'npm run setup creates the tables in PostgreSQL from supabase/schema.sql', r.stdout + r.stderr);
+  if (process.env.WITH_EXT === '1') { // run the WHOLE existing suite again with migration 002 applied (Secretariat/Registrations/Bookshop tables present)
+    await pg(async (c) => { await c.query(`SET search_path TO ${SCHEMA}`); await c.query(fs.readFileSync(path.join(ROOT, 'supabase', 'migrations', '002_secretariat_registrations_bookshop.sql'), 'utf8')); });
+    console.log('  (migration 002 applied: running every existing check with the new tables present)');
+  }
   r = spawnSync('node', ['scripts/setup.js'], { cwd: ROOT, env, encoding: 'utf8' });
   ok(r.status === 0 && /already exist/.test(r.stdout), 'npm run setup is safe to run again');
   r = spawnSync('node', ['scripts/create-admin.js', '--name', 'Grace Admin', '--email', 'grace@wod.test', '--password', 'GracePass2026'], { cwd: ROOT, env, encoding: 'utf8' });

@@ -21,6 +21,7 @@ const { exportAll } = require('../server/export');
   fs.writeFileSync(file, JSON.stringify(data, null, 2), { mode: 0o600 });
   console.log('Backup written: ' + file);
   for (const [k, v] of Object.entries(data.tables)) console.log(`  ${k.padEnd(20)} ${v.length}`);
+  if (data.extension) { console.log('  --- Secretariat / Registrations / Bookshop / Payments ---'); for (const [k, v] of Object.entries(data.extension)) console.log(`  ${k.padEnd(24)} ${v.length}`); }
   console.log('\nKeep a copy somewhere OFF your computer too, and keep it private.');
   await db.close();
 })().catch((e) => { console.error('Backup failed: ' + e.message); process.exit(1); });

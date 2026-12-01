@@ -8,6 +8,7 @@ const { config } = require('./config');
 const db = require('./db');
 const storage = require('./storage');
 const { initialize } = require('./init');
+const ext = require('./ext');
 const { HttpError } = require('./lib');
 const mw = require('./middleware');
 
@@ -41,10 +42,11 @@ function createApp() {
     } },
     crossOriginResourcePolicy: { policy: 'cross-origin' },
   });
-  app.use((req, res, next) => (/^\/(admin|api)(\/|$)/.test(req.path) ? adminCsp : publicCsp)(req, res, next));
+  app.use((req, res, next) => (/^\/(admin|secretariat|api)(\/|$)/.test(req.path) ? adminCsp : publicCsp)(req, res, next));
 
   app.use(cookieParser());
-  app.use(express.json({ limit: '200kb' }));
+  // the raw bytes of payment-provider webhooks are kept so their signature can be verified
+  app.use(express.json({ limit: '200kb', verify: (req, res, buf) => { if (req.originalUrl.startsWith('/api/payments/webhook')) req.rawBody = buf; } }));
 
   /* ---------- API ---------- */
   const api = express.Router();
@@ -80,6 +82,8 @@ function createApp() {
   api.use('/gallery', g.gallery);
   api.use('/upload', g.uploadRouter);
   api.use('/messages', require('./routes/messages'));
+  // Secretariat, Registrations, Bookshop, Payments (additive). Mounted BEFORE the routers below that apply a blanket login requirement.
+  ext.mountApi(api);
   api.use('/', require('./routes/site'));       // homepage, giving, social, settings, public/site
   api.use('/', require('./routes/dashboard'));  // dashboard, activity
   api.use((req, res) => res.status(404).json({ error: 'Not found.' }));
@@ -101,6 +105,8 @@ function createApp() {
 
   /* ---------- admin dashboard + existing public website ---------- */
   const noCacheHtml = (res, file) => { if (file.endsWith('.html') || file.endsWith('.js') || file.endsWith('.css')) res.set('Cache-Control', 'no-cache'); };
+  ext.mountPages(app);                            // /register/<slug>
+  app.use('/secretariat', express.static(path.join(config.ROOT, 'secretariat'), { index: 'index.html', setHeaders: noCacheHtml }));
   app.use('/admin', express.static(path.join(config.ROOT, 'admin'), { index: 'index.html', setHeaders: noCacheHtml }));
   app.use(express.static(path.join(config.ROOT, 'public'), { index: 'index.html', extensions: ['html'], setHeaders: noCacheHtml }));
 
@@ -138,6 +144,7 @@ async function start() {
   }
   await mw.purgeExpiredSessions();
   setInterval(mw.purgeExpiredSessions, 60 * 60 * 1000).unref();
+  ext.startJobs();
   const app = createApp();
   // process.env.PORT is set by Render; 0.0.0.0 makes the server reachable from outside the container.
   const server = app.listen(config.port, config.host, () => {

@@ -92,7 +92,7 @@ const contactLimiter = rateLimit({
   handler: json429('You have sent several messages recently. Please try again in a few minutes.'),
 });
 const apiLimiter = rateLimit({
-  windowMs: 60 * 1000, limit: 300, standardHeaders: true, legacyHeaders: false,
+  windowMs: 60 * 1000, limit: parseInt(process.env.API_RATE_LIMIT, 10) || 300, // default unchanged; override only for automated tests standardHeaders: true, legacyHeaders: false,
   handler: json429('Too many requests. Please slow down.'),
 });
 

@@ -110,4 +110,47 @@ async function removeByUrl(url) {
   }
 }
 
-module.exports = { mode, init, put, removeByUrl, keyFromUrl, publicUrl, OWN_NAME, supa };
+/* ============== PRIVATE files (Secretariat documents) ==============
+   Kept in a PRIVATE bucket: there is no public address. The server hands a file out only after checking
+   who is asking (see ext/secretariat/files). Keys are random 32-hex strings. */
+const PRIVATE_KEY = /^[a-f0-9]{32}$/;
+const privBucket = () => supa().storage.from(config.privateBucket);
+let privateReady = false;
+
+async function initPrivate() {
+  if (privateReady) return;
+  if (mode() === 'local') { fs.mkdirSync(config.privateDir, { recursive: true }); privateReady = true; return; }
+  const { data } = await supa().storage.getBucket(config.privateBucket);
+  if (data) {
+    if (data.public) console.warn(`[storage] Bucket "${config.privateBucket}" is PUBLIC. Confidential Secretariat files should be private: Supabase -> Storage -> ${config.privateBucket} -> Edit bucket -> turn "Public bucket" OFF.`);
+  } else {
+    const c = await supa().storage.createBucket(config.privateBucket, { public: false });
+    if (c.error && !/already exists|duplicate/i.test(c.error.message || '')) throw new Error(`Could not create the private storage bucket "${config.privateBucket}": ${c.error.message}`);
+  }
+  privateReady = true;
+}
+async function putPrivate(key, body, contentType) {
+  if (!PRIVATE_KEY.test(key)) throw new Error('Refusing to store a file with an unexpected name.');
+  await initPrivate();
+  if (mode() === 'local') { fs.writeFileSync(path.join(config.privateDir, key), body, { flag: 'wx', mode: 0o600 }); return key; }
+  const { error } = await privBucket().upload(key, body, { contentType: contentType || 'application/octet-stream', cacheControl: '0', upsert: false });
+  if (error) { const e = new Error('Supabase Storage upload failed: ' + error.message); e.code = 'WOD_STORAGE'; throw e; }
+  return key;
+}
+async function getPrivate(key) {
+  if (!PRIVATE_KEY.test(key)) throw new Error('bad key');
+  if (mode() === 'local') return fs.readFileSync(path.join(config.privateDir, key));
+  const { data, error } = await privBucket().download(key);
+  if (error || !data) { const e = new Error('Supabase Storage download failed: ' + (error && error.message)); e.code = 'WOD_STORAGE'; throw e; }
+  return Buffer.from(await data.arrayBuffer());
+}
+async function removePrivate(key) {
+  try {
+    if (!PRIVATE_KEY.test(key)) return false;
+    if (mode() === 'local') { fs.unlinkSync(path.join(config.privateDir, key)); return true; }
+    const { error } = await privBucket().remove([key]);
+    return !error;
+  } catch { return false; }
+}
+
+module.exports = { mode, init, put, removeByUrl, keyFromUrl, publicUrl, OWN_NAME, supa, initPrivate, putPrivate, getPrivate, removePrivate, PRIVATE_KEY };

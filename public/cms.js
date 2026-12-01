@@ -290,6 +290,17 @@
         else { var a = document.createElement('a'); a.href = 'gallery.html'; a.textContent = 'Gallery'; contact.parentNode.insertBefore(a, contact); }
       });
     }
+
+    // "Bookshop" nav item appears only once at least one book has been published (and never on a site without the Bookshop)
+    if (d.has_books) {
+      $$('.nav-links, .mobile-menu').forEach(function (nav) {
+        if ($('a[href="bookshop.html"]', nav)) return;
+        var contact = $('a[href="contact.html"]', nav);
+        if (!contact) return;
+        if (nav.tagName === 'UL') { var li = document.createElement('li'); li.innerHTML = '<a href="bookshop.html">Bookshop</a>'; contact.parentNode.parentNode.insertBefore(li, contact.parentNode); }
+        else { var b = document.createElement('a'); b.href = 'bookshop.html'; b.textContent = 'Bookshop'; contact.parentNode.insertBefore(b, contact); }
+      });
+    }
   }
 
   /* ---------- contact form -> CMS inbox ---------- */

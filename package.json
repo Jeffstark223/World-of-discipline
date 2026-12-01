@@ -18,7 +18,12 @@
     "restore": "node scripts/restore.js",
     "migrate:sqlite": "node --no-warnings scripts/migrate-sqlite-to-supabase.js",
     "migrate:uploads": "node scripts/migrate-uploads-to-supabase.js",
-    "test": "node scripts/smoke-test.js"
+    "test": "node scripts/smoke-test.js",
+    "migrate": "node scripts/migrate.js",
+    "create-secretariat": "node scripts/create-secretariat.js",
+    "reset-secretariat-password": "node scripts/reset-secretariat-password.js",
+    "create-patria": "node scripts/create-patria-draft.js",
+    "test:extension": "node --no-warnings scripts/test-extension.js"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.45.0",

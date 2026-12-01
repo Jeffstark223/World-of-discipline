@@ -41,6 +41,13 @@ const config = {
   sessionHours: Math.max(1, parseFloat(env('SESSION_HOURS')) || 12),
   maxUploadMB: Math.max(1, parseInt(env('MAX_UPLOAD_MB'), 10) || 8), // per image
   // Supabase's FREE plan allows at most 50 MB per file, so that is the default for sermon audio/video.
+  // ---- Secretariat / Registrations / Bookshop / Payments (migration 002) ----
+  privateBucket: env('SUPABASE_PRIVATE_BUCKET') || 'wod-private', // PRIVATE bucket for confidential Secretariat files
+  privateDir: path.resolve(ROOT, env('PRIVATE_DIR') || './data/private'), // development only
+  secretariatSetupToken: env('SECRETARIAT_SETUP_TOKEN') || env('SETUP_TOKEN'), // lets you create the first Secretariat account in the browser
+  publicBaseUrl: (env('PUBLIC_BASE_URL') || env('RENDER_EXTERNAL_URL')).replace(/\/+$/, ''), // used for payment return/webhook addresses
+  paymentTestMode: env('PAYMENT_TEST_MODE') === 'true' && !prodLike, // the fake "test" payment provider can NEVER be enabled on a live server
+  maxDocMB: Math.max(1, parseInt(env('MAX_DOC_MB'), 10) || 20), // Secretariat document upload limit
   maxMediaMB: Math.max(1, parseInt(env('MAX_MEDIA_MB'), 10) || 50),
   bcryptRounds: 12,
   // Extra origins allowed to call the public API (only if the website is hosted on a different domain).

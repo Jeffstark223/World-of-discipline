@@ -107,8 +107,11 @@ const URL_COLUMNS = [
 ];
 
 /** True if any record still points at this file. Table/column names come from the fixed list above. */
+// Columns added by migration 002. Only consulted once that migration exists, so the original features are unaffected.
+const EXT_URL_COLUMNS = [['books', 'cover_url'], ['reg_programmes', 'cover_image_url']];
 async function isReferenced(url) {
-  for (const [table, col] of URL_COLUMNS) {
+  const cols = (await require('./ext/guard').isReady()) ? URL_COLUMNS.concat(EXT_URL_COLUMNS) : URL_COLUMNS;
+  for (const [table, col] of cols) {
     if (await db.get(`SELECT 1 AS x FROM ${table} WHERE ${col} = $1 LIMIT 1`, [url])) return true;
   }
   return false;
