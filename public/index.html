@@ -517,6 +517,74 @@
     }
   }
 
+
+/* WOD RESPONSIVE LANDSCAPE HERO START */
+
+/* Desktop: fill the hero with the landscape poster */
+#hero {
+  background: transparent !important;
+}
+
+#hero .hero-bg {
+  background: transparent !important;
+  background-image: none !important;
+  overflow: hidden;
+}
+
+#hero .hero-bg img.cms-hero-image {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0 !important;
+  object-fit: cover;
+  object-position: center;
+  box-sizing: border-box;
+}
+
+#hero .hero-bg::after {
+  background: transparent !important;
+}
+
+/* Mobile: show the complete poster without cropping */
+@media (max-width: 768px) {
+  #hero {
+    height: auto !important;
+    min-height: 0 !important;
+    aspect-ratio: auto;
+    display: block;
+    overflow: visible;
+    background: transparent !important;
+  }
+
+  #hero .hero-bg {
+    position: relative;
+    inset: auto;
+    width: 100%;
+    height: auto;
+    overflow: visible;
+    background: transparent !important;
+  }
+
+  #hero .hero-bg img.cms-hero-image {
+    position: relative;
+    inset: auto;
+    display: block;
+    width: 100%;
+    height: auto;
+    padding: 0 !important;
+    object-fit: contain;
+    object-position: center;
+  }
+
+  #hero .hero-content {
+    position: relative;
+  }
+}
+
+/* WOD RESPONSIVE LANDSCAPE HERO END */
+
 </style>
 <style id="nav-shrink">
   /* ══════════ Navbar shrinks to a compact pill on scroll (logo + button + menu icon) ══════════ */
