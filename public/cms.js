@@ -226,7 +226,7 @@
         else video.remove();
       }
       var bg = $('#hero .hero-bg');
-      if (bg && v.hero_image_url) { bg.style.backgroundImage = 'url("' + String(v.hero_image_url).replace(/["\\\n]/g, '') + '")'; bg.style.backgroundSize = 'cover'; bg.style.backgroundPosition = 'center'; if (video) video.setAttribute('poster', v.hero_image_url); }
+      if (bg && v.hero_image_url) { bg.style.backgroundImage = 'url("' + String(v.hero_image_url).replace(/["\\\n]/g, '') + '")'; bg.style.backgroundSize = 'contain'; bg.style.backgroundRepeat = 'no-repeat'; bg.style.backgroundPosition = 'center'; if (video) video.setAttribute('poster', v.hero_image_url); }
     }
 
     // vision pillars + core values
