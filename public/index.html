@@ -211,21 +211,10 @@
   .hero-bg {
     position: absolute; inset: 0; overflow: hidden;
   }
-  .hero-bg::before {
-    content: '';
-    position: absolute;
-    inset: -18px;
-    background-image: inherit;
-    background-size: cover;
-    background-position: center;
-    filter: blur(18px);
-    opacity: .65;
-    z-index: 0;
-    transform: scale(1.04);
-  }
+
   .hero-bg::after {
     content: ''; position: absolute; inset: 0;
-    background: linear-gradient(160deg, rgba(0,0,0,.2) 0%, rgba(0,0,0,.15) 60%, rgba(0,0,0,.25) 100%);
+    background: transparent;
     z-index: 1;
   }
   .hero-bg video {
@@ -473,6 +462,61 @@
   #btt.show { opacity: 1; transform: translateY(0); }
   #btt:hover { background: var(--teal-dark); }
   #btt svg { width: 15px; height: 15px; }
+
+  /* Responsive event poster display */
+
+  /* Real CMS poster: preserve every image proportion */
+  #hero .hero-bg {
+    background-color: #102b18 !important;
+    overflow: hidden;
+  }
+  #hero .hero-bg img.cms-hero-image {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    padding: 96px 18px 24px;
+    box-sizing: border-box;
+    object-fit: contain;
+    object-position: center;
+    z-index: 0;
+  }
+  #hero .hero-bg::after {
+    background: transparent !important;
+  }
+  @media (max-width: 768px) {
+    #hero {
+      height: 100svh;
+      min-height: 580px;
+    }
+    #hero .hero-bg img.cms-hero-image {
+      padding: 88px 10px 18px;
+    }
+  }
+  #hero {
+    background: #102b18;
+    min-height: 600px;
+  }
+  #hero .hero-bg {
+    background-color: #102b18 !important;
+    background-size: contain !important;
+    background-position: center center !important;
+    background-repeat: no-repeat !important;
+  }
+  #hero .hero-bg::after {
+    background: transparent !important;
+  }
+  @media (max-width: 768px) {
+    #hero {
+      height: 100svh;
+      min-height: 580px;
+    }
+    #hero .hero-bg {
+      background-position: center center !important;
+    }
+  }
+
 </style>
 <style id="nav-shrink">
   /* ══════════ Navbar shrinks to a compact pill on scroll (logo + button + menu icon) ══════════ */

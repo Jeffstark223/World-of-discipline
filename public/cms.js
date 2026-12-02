@@ -226,7 +226,23 @@
         else video.remove();
       }
       var bg = $('#hero .hero-bg');
-      if (bg && v.hero_image_url) { bg.style.backgroundImage = 'url("' + String(v.hero_image_url).replace(/["\\\n]/g, '') + '")'; bg.style.backgroundSize = 'contain'; bg.style.backgroundRepeat = 'no-repeat'; bg.style.backgroundPosition = 'center'; if (video) video.setAttribute('poster', v.hero_image_url); }
+      if (bg) {
+        var poster = $('.cms-hero-image', bg);
+        if (v.hero_image_url) {
+          if (!poster) {
+            poster = document.createElement('img');
+            poster.className = 'cms-hero-image';
+            poster.alt = 'Featured WOD event';
+            poster.loading = 'eager';
+            bg.insertBefore(poster, bg.firstChild);
+          }
+          if (poster.getAttribute('src') !== v.hero_image_url) poster.setAttribute('src', v.hero_image_url);
+          bg.style.backgroundImage = 'none';
+          if (video) video.remove();
+        } else if (poster) {
+          poster.remove();
+        }
+      }
     }
 
     // vision pillars + core values
