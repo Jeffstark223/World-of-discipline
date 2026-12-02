@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<base href="/">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Programme Registrations | World of Discipline</title>
+<meta name="description" content="Explore and register for available World of Discipline programmes and events.">
+<link rel="stylesheet" href="/nav.css">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f7f9fc;color:#172033;font-family:Arial,sans-serif}
+main{max-width:1120px;margin:0 auto;padding:125px 24px 80px}
+.intro{text-align:center;margin:25px auto 42px;max-width:700px}
+.eyebrow{color:#287b83;font-size:12px;font-weight:700;letter-spacing:2px;text-transform:uppercase}
+h1{font-size:clamp(32px,5vw,48px);line-height:1.12;margin:12px 0;color:#111827}
+.intro p{color:#64748b;font-size:16px;line-height:1.7}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:22px}
+.card{background:white;border:1px solid #e7ebf1;border-radius:18px;padding:25px;box-shadow:0 8px 28px rgba(15,23,42,.045);display:flex;flex-direction:column;min-height:245px}
+.category{font-size:11px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:#287b83}
+.card h2{font-size:22px;margin:10px 0;color:#172033}
+.description{color:#64748b;line-height:1.65;font-size:14px;flex:1}
+.details{font-size:13px;color:#64748b;line-height:1.8;margin:15px 0}
+.action{display:inline-flex;justify-content:center;align-items:center;padding:12px 18px;border-radius:10px;background:#172033;color:white;text-decoration:none;font-weight:700;font-size:13px}
+.action:hover{background:#287b83}
+.action.disabled{background:#e8edf2;color:#718096;pointer-events:none}
+.message{text-align:center;padding:45px 20px;background:white;border:1px solid #e7ebf1;border-radius:16px;color:#64748b}
+footer{text-align:center;color:#8792a2;font-size:13px;padding:20px}
+</style>
+</head>
+<body>
+<div class="mobile-menu" id="mobileMenu" role="dialog" aria-label="Navigation">
+<a href="/">Home</a><a href="/about">About</a><a href="/sermons">Sermons</a>
+<a href="/events">Events</a><a href="/bookshop">Bookshop</a>
+<a href="/ministries">Ministries</a><a href="/leadership">Leadership</a><a href="/contact">Contact</a>
+</div>
+<nav id="navbar" role="navigation" aria-label="Main navigation">
+  <div class="nav-pill" id="navPill">
+    <a href="/" class="nav-logo" aria-label="World of Discipline Home">
+      <img src="/logo.jpg" alt="WOD Logo">
+      <div class="nav-logo-text"><span>World of Discipline</span><span>WOD Ministry</span></div>
+    </a>
+    <ul class="nav-links">
+      <li><a href="/about">About</a></li><li><a href="/sermons">Sermons</a></li>
+      <li><a href="/events">Events</a></li><li><a href="/bookshop">Bookshop</a></li>
+      <li><a href="/ministries">Ministries</a></li><li><a href="/leadership">Leadership</a></li>
+      <li><a href="/contact">Contact</a></li>
+    </ul>
+    <div class="nav-cta">
+      <a href="/contact" class="btn btn-gold">Join Us</a>
+      <button class="hamburger" id="hamburger" type="button" aria-label="Open navigation" aria-expanded="false">
+        <span></span><span></span><span></span>
+      </button>
+    </div>
+  </div>
+</nav>
+<main>
+  <section class="intro">
+    <div class="eyebrow">World of Discipline</div>
+    <h1>Programme Registrations</h1>
+    <p>Explore our available programmes and events. Select the programme you want to attend to view its registration form.</p>
+  </section>
+  <section id="programmeList" class="cards" aria-live="polite">
+    <div class="message">Loading available registrations...</div>
+  </section>
+</main>
+<footer>World of Discipline Ministry</footer>
+<script>
+const list = document.getElementById('programmeList');
+function safe(value) {
+  return String(value || '').replace(/[&<>"']/g, c => ({
+    '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+  })[c]);
+}
+function dateText(value) {
+  if (!value) return '';
+  const d = new Date(value + 'T00:00:00');
+  return isNaN(d) ? '' : d.toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'});
+}
+async function loadProgrammes() {
+  try {
+    const response = await fetch('/public/registrations');
+    if (!response.ok) throw new Error('Unable to load registrations');
+    const programmes = await response.json();
+    if (!Array.isArray(programmes) || !programmes.length) {
+      list.innerHTML = '<div class="message">There are no published registrations at the moment. Please check back soon.</div>';
+      return;
+    }
+    list.innerHTML = programmes.map(p => {
+      const details = [
+        p.programme_date ? 'Date: ' + dateText(p.programme_date) : '',
+        p.venue ? 'Venue: ' + safe(p.venue) : '',
+        p.payment_mode === 'free' ? 'Free registration' : 'Paid registration'
+      ].filter(Boolean).join('<br>');
+      const status = p.accepting ? 'Registration open' :
+        (p.state === 'not_open_yet' ? 'Registration opens soon' : 'Registration closed');
+      const action = p.state === 'closed'
+        ? '<span class="action disabled">Registration closed</span>'
+        : '<a class="action" href="/register/' + encodeURIComponent(p.slug) + '">' +
+          (p.accepting ? 'View registration' : 'View programme') + '</a>';
+      return '<article class="card">' +
+        '<div class="category">' + safe(p.category || 'Programme') + '</div>' +
+        '<h2>' + safe(p.name) + '</h2>' +
+        '<p class="description">' + safe(p.description || 'View the programme details and registration information.') + '</p>' +
+        '<div class="details">' + details + '<br><strong>' + status + '</strong></div>' +
+        action + '</article>';
+    }).join('');
+  } catch (error) {
+    list.innerHTML = '<div class="message">We could not load registrations right now. Please refresh the page and try again.</div>';
+  }
+}
+loadProgrammes();
+</script>
+
+<script src="/wod-nav.js" defer></script>
+</body>
+</html>

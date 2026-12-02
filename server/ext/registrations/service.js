@@ -272,6 +272,31 @@ async function publicProgramme(slug) {
   };
 }
 
+
+async function publicProgrammes() {
+  const rows = await db.all(`
+    SELECT slug, name, description, category, cover_image_url, status,
+           opens_on, closes_on, programme_date, programme_end_date,
+           venue, payment_mode, fee_minor, currency
+    FROM reg_programmes
+    WHERE status = 'published'
+    ORDER BY published_at DESC NULLS LAST, id DESC
+  `);
+  return rows.map((p) => {
+    const av = availability(p);
+    return {
+      slug: p.slug, name: p.name, description: p.description,
+      category: p.category, cover_image_url: p.cover_image_url,
+      opens_on: p.opens_on, closes_on: p.closes_on,
+      programme_date: p.programme_date,
+      programme_end_date: p.programme_end_date,
+      venue: p.venue, payment_mode: p.payment_mode,
+      fee_minor: p.fee_minor, currency: p.currency,
+      accepting: av.accepting, state: av.state
+    };
+  });
+}
+
 function validateAnswers(fields, answers) {
   answers = answers && typeof answers === 'object' && !Array.isArray(answers) ? answers : {};
   const clean = {}; const errors = {};
@@ -403,5 +428,5 @@ pay.registerKind('registration', {
 
 module.exports = {
   FIELD_TYPES, CHOICE, STATUSES, createProgramme, updateProgramme, setStatus, deleteProgramme, impactOf,
-  addField, updateField, deleteField, reorderFields, activeFields, publicProgramme, submit, availability, validateAnswers,
+  addField, updateField, deleteField, reorderFields, activeFields, publicProgramme, publicProgrammes, submit, availability, validateAnswers,
 };

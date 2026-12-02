@@ -50,7 +50,10 @@ function mountPages(app) {
   // a registration page lives at /register/<slug> (generated from the programme the Secretariat/admin created)
   app.get('/register/:slug', (req, res, next) => (/^[a-z0-9-]{1,80}$/.test(req.params.slug) ? file('register.html')(req, res) : next()));
   // the payment simulator page exists only in test mode
-  if (!config.paymentTestMode) app.get('/pay-test.html', (req, res) => res.status(404).type('text').send('Not found'));
+  if (!config.paymentTestMode) {
+    app.get('/pay-test', (req, res) => res.status(404).type('text').send('Not found'));
+    app.get('/pay-test.html', (req, res) => res.status(404).type('text').send('Not found'));
+  }
 }
 
 let timers = [];

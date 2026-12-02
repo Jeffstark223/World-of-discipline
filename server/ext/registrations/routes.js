@@ -207,6 +207,7 @@ function managerRouter(ctx) {
 
 /* ================= PUBLIC: generated registration pages ================= */
 const pub = express.Router();
+pub.get('/', async (req, res) => res.json(await svc.publicProgrammes()));
 pub.get('/:slug', lookupLimiter, async (req, res) => res.json(await svc.publicProgramme(req.params.slug)));
 pub.post('/:slug/submit', submitLimiter, async (req, res) => {
   const out = await svc.submit(req.params.slug, req.body, { baseUrl: baseUrl(req) });
