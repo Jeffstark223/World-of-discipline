@@ -85,41 +85,52 @@ async function verifyAndSettle(kind, reference, { source = 'check' } = {}) {
 /** The ONLY function that can mark a payment successful. */
 async function settle(kind, reference, result, source) {
   const def = kindOf(kind);
-  const out = await db.tx(async (t) => {
-    const p = await t.get(`SELECT * FROM ${def.table} WHERE reference = $1 FOR UPDATE`, [reference]);
-    if (!p) throw new HttpError(404, 'Payment not found.');
-    if (p.status === 'successful' || p.status === 'refunded') return { payment: p, changed: false, idempotent: true };
-
-    const raw = result && result.raw ? JSON.stringify(result.raw).slice(0, 4000) : null;
-    if (result.status === 'successful') {
-      const mismatch =
-        result.currency !== p.currency ? 'currency_mismatch'
-        : Number(result.amountMinor) !== p.amount_minor ? 'amount_mismatch'
-        : (result.providerReference && p.provider_reference && result.providerReference !== p.provider_reference) ? 'reference_mismatch' : '';
-      if (mismatch) {
-        const row = await t.get(`UPDATE ${def.table} SET status = 'failed', failure_reason = $1, provider_payload = $2::jsonb, updated_at = now() WHERE id = $3 RETURNING *`, [mismatch, raw, p.id]);
-        await def.onFailure(t, row, 'failed');
-        return { payment: row, changed: true, flagged: mismatch };
-      }
-      const receipt = `${def.receiptPrefix}-${String((await t.get(`SELECT nextval('${def.receiptSeq}') AS n`)).n).padStart(6, '0')}`;
-      const row = await t.get(`UPDATE ${def.table} SET status = 'successful', receipt_number = $1, method = $2, provider_reference = COALESCE(NULLIF($3,''), provider_reference),
-                               provider_payload = $4::jsonb, failure_reason = '', verified_at = now(), updated_at = now() WHERE id = $5 RETURNING *`,
-      [receipt, result.method || '', result.providerReference || '', raw, p.id]);
-      await def.onSuccess(t, row);
-      return { payment: row, changed: true };
-    }
-    if (result.status === 'failed' || result.status === 'cancelled') {
-      const row = await t.get(`UPDATE ${def.table} SET status = $1, provider_payload = $2::jsonb, failure_reason = CASE WHEN failure_reason = '' THEN $1 ELSE failure_reason END, updated_at = now() WHERE id = $3 RETURNING *`, [result.status, raw, p.id]);
-      await def.onFailure(t, row, result.status);
-      return { payment: row, changed: true };
-    }
-    return { payment: p, changed: false }; // still pending
-  });
+  const out = await db.tx((t) => settleTx(t, def, reference, result));
   if (out.changed) {
     const act = out.flagged ? `Payment FLAGGED (${out.flagged})` : `Payment ${out.payment.status}`;
     await audit({ ip: '' }, systemActor(), act, def.auditResource, out.payment.reference, `via ${source}; ${(out.payment.amount_minor / 100).toFixed(2)} ${out.payment.currency}`);
   }
   return out;
+}
+
+
+/**
+ * The settle logic, run INSIDE a transaction the caller already holds. settle() wraps it for providers/webhooks;
+ * the Secretariat's manual verification calls it directly so that "who verified" and the audit entry commit together with the
+ * status change. `extra.after(t, row)` runs in the same transaction right after the payment becomes successful.
+ */
+async function settleTx(t, def, reference, result, extra = {}) {
+  const p = await t.get(`SELECT * FROM ${def.table} WHERE reference = $1 FOR UPDATE`, [reference]);
+  if (!p) throw new HttpError(404, 'Payment not found.');
+  if (p.status === 'successful' || p.status === 'refunded') return { payment: p, changed: false, idempotent: true };
+
+  const raw = result && result.raw ? JSON.stringify(result.raw).slice(0, 4000) : null;
+  if (result.status === 'successful') {
+    const mismatch =
+      result.currency !== p.currency ? 'currency_mismatch'
+      : Number(result.amountMinor) !== p.amount_minor ? 'amount_mismatch'
+      : (result.providerReference && p.provider_reference && result.providerReference !== p.provider_reference) ? 'reference_mismatch' : '';
+    if (mismatch) {
+      const row = await t.get(`UPDATE ${def.table} SET status = 'failed', failure_reason = $1, provider_payload = $2::jsonb, updated_at = now() WHERE id = $3 RETURNING *`, [mismatch, raw, p.id]);
+      await def.onFailure(t, row, 'failed');
+      return { payment: row, changed: true, flagged: mismatch };
+    }
+    // a kind may keep ONE receipt number for the whole registration/order (registrations do); others number each payment
+    const receipt = (def.receiptNumber && await def.receiptNumber(t, p))
+      || `${def.receiptPrefix}-${String((await t.get(`SELECT nextval('${def.receiptSeq}') AS n`)).n).padStart(6, '0')}`;
+    const row = await t.get(`UPDATE ${def.table} SET status = 'successful', receipt_number = $1, method = $2, provider_reference = COALESCE(NULLIF($3,''), provider_reference),
+                             provider_payload = $4::jsonb, failure_reason = '', verified_at = now(), updated_at = now() WHERE id = $5 RETURNING *`,
+    [receipt, result.method || '', result.providerReference || '', raw, p.id]);
+    await def.onSuccess(t, row);
+    if (extra.after) await extra.after(t, row);
+    return { payment: row, changed: true };
+  }
+  if (result.status === 'failed' || result.status === 'cancelled') {
+    const row = await t.get(`UPDATE ${def.table} SET status = $1, provider_payload = $2::jsonb, failure_reason = CASE WHEN failure_reason = '' THEN $1 ELSE failure_reason END, updated_at = now() WHERE id = $3 RETURNING *`, [result.status, raw, p.id]);
+    await def.onFailure(t, row, result.status);
+    return { payment: row, changed: true };
+  }
+  return { payment: p, changed: false }; // still pending
 }
 
 /** An administrator records that a MANUAL-provider payment has been received. */
@@ -178,4 +189,4 @@ async function receiptFor(kind, p) {
     method: p.method, provider: p.provider, status: p.status, ...(await def.receiptData(p)) };
 }
 
-module.exports = { registerKind, kindOf, kindFromReference, activeProvider, paymentsAvailable, createPayment, initiate, verifyAndSettle, settle, confirmManually, publicStatus, retry, receipt, receiptFor, findByToken, TABLES };
+module.exports = { registerKind, kindOf, kindFromReference, activeProvider, paymentsAvailable, createPayment, initiate, verifyAndSettle, settle, settleTx, confirmManually, publicStatus, retry, receipt, receiptFor, findByToken, TABLES };

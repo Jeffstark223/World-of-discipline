@@ -10,7 +10,7 @@
   const B = '/api/manage/bookshop';
 
   /* ================================ REGISTRATIONS ================================ */
-  P.registrations = { title: 'Registrations', render: W.regManager({ base: '/api/manage/registrations', isAdmin: true }) };
+  P.registrations = { title: 'Registrations', render: W.regManager({ base: '/api/manage/registrations', isAdmin: true, verifyBase: '/api/manage/payment-verification' }) };
 
   /* ================================ BOOKSHOP ================================ */
   const ORDER = { pending_payment: ['Awaiting payment', 'warn'], paid: ['Paid', 'ok'], processing: ['Processing', 'info'], ready: ['Ready', 'info'], completed: ['Completed', 'ok'], cancelled: ['Cancelled', 'bad'], refunded: ['Refunded', 'bad'], expired: ['Expired', ''], attention: ['Needs attention', 'bad'] };
@@ -143,6 +143,7 @@
         <form id="payForm" novalidate>${formHTML([
           { name: 'provider', label: 'Payment provider', type: 'select', options: [['none', 'None (payments off)'], ...pay.providers.map((p) => [p.id, p.label])], help: 'Real gateways are added by a developer as an adapter (see server/ext/payments/providers/_template.js) once WOD has chosen one.' },
           { name: 'enabled', label: 'Switch payments ON', type: 'checkbox' }, { name: 'manual_instructions', label: 'Payment instructions (for “Manual confirmation”)', type: 'textarea', rows: 4, max: 1000, placeholder: 'e.g. Send the amount by Mobile Money to … and keep your reference.', help: 'Shown to customers. An administrator then marks each payment as received.' },
+          { name: 'manual_bank_name', label: 'Bank or Mobile Money network (shown to participants)', max: 120, placeholder: 'e.g. MTN Mobile Money, or the bank name' }, { name: 'manual_account_name', label: 'Account name (shown to participants)', max: 120 }, { name: 'manual_account_number', label: 'Account / Mobile Money number (shown to participants)', max: 40, help: 'Shown after someone registers for a paid programme, together with the instructions above. Check it carefully: participants will pay into exactly this account.' },
           { name: 'manual_hold_hours', label: 'Hold a registration / books while waiting for manual payment (hours)', type: 'number' },
           { name: 'method_mobile_money', label: 'Note: Mobile Money is supported by this setup', type: 'checkbox' }, { name: 'method_card', label: 'Note: Cards are supported by this setup', type: 'checkbox' },
           { name: 'settlement_notes', label: 'Settlement notes (where the money goes)', type: 'textarea', rows: 2, max: 1000, placeholder: 'e.g. Account name / bank / MoMo wallet the provider settles into (no passwords or keys).' },

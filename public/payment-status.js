@@ -33,7 +33,7 @@
     clearTimeout(timer);
     var what = '<p style="color:#555;margin:0 0 .3rem">' + esc(s.title || '') + '</p><p style="margin:0 0 1rem">Reference: <span class="wx-ref">' + esc(s.subject_reference || s.reference) + '</span> &nbsp; Amount: <strong>' + money(s.amount_minor) + '</strong></p>';
     if (s.status === 'successful') {
-      var rcpt = '/receipt.html?kind=' + encodeURIComponent(kind) + '&ref=' + encodeURIComponent(ref) + '&t=' + encodeURIComponent(t);
+      var rcpt = s.receipt_url || ('/receipt.html?kind=' + encodeURIComponent(kind) + '&ref=' + encodeURIComponent(ref) + '&t=' + encodeURIComponent(t)); // registrations: their one receipt
       return card('<div class="wx-center"><div style="font-size:2.6rem;color:#2d7d7d;line-height:1" aria-hidden="true">✓</div>' + h1('Payment confirmed') + '</div>' + what +
         (s.message ? '<div class="wx-notice ok" style="white-space:pre-line">' + esc(s.message) + '</div>' : '') + items(s) +
         '<p style="margin-top:1.4rem;display:flex;gap:.8rem;flex-wrap:wrap"><a class="wx-btn" href="' + rcpt + '">View / print receipt</a><a class="wx-btn ghost" href="/">Back to the website</a></p>');
@@ -49,7 +49,7 @@
     card((manual ? '' : '<div class="wx-center"><div class="wx-spin"></div></div>') + h1(manual ? 'Waiting for your payment' : 'Confirming your payment…') + what +
       (manual ? '<div class="wx-notice info"><strong>How to pay</strong><div style="white-space:pre-line;margin-top:.4rem">' + esc(s.instructions) + '</div></div><p style="color:#555;margin-top:1rem">It will be confirmed once the church has received your payment. You can come back to this page at any time with the same link.</p>'
         : '<p style="color:#555">We are checking with the payment provider. This usually takes a few seconds. <strong>Please do not pay twice.</strong></p>') + items(s) +
-      '<p style="margin-top:1.2rem"><button class="wx-btn ghost" id="refresh">Check again</button></p>');
+      '<p style="margin-top:1.2rem"><button class="wx-btn ghost" id="refresh">Check again</button>' + (s.receipt_url ? ' <a class="wx-btn" href="' + s.receipt_url + '">View my receipt</a>' : '') + '</p>');
     if (!manual && polls < 40) { polls++; timer = setTimeout(function () { load(false); }, 4000); }
   }
 

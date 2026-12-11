@@ -23,7 +23,8 @@
     "create-secretariat": "node scripts/create-secretariat.js",
     "reset-secretariat-password": "node scripts/reset-secretariat-password.js",
     "create-patria": "node scripts/create-patria-draft.js",
-    "test:extension": "node --no-warnings scripts/test-extension.js"
+    "test:extension": "node --no-warnings scripts/test-extension.js",
+    "test:payments": "node --no-warnings scripts/test-payment-verification.js"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.45.0",

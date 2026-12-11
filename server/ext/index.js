@@ -15,11 +15,15 @@ function mountApi(api) {
   const shop = require('./bookshop/routes');
   const pays = require('./payments/routes');
   const sec = require('./secretariat/auth');
+  const myreg = require('./registrations/my-registration');
+  const verification = require('./registrations/verification');
 
   // ----- public (no login): generated registration pages, bookshop, payment status/receipts, provider webhooks
   api.use('/public/registrations', guard.requireReady, regs.pub);
   api.use('/bookshop', guard.requireReady, shop.pub);
   api.use('/payments', guard.requireReady, pays.pub);
+  // Check My Registration + receipt page + transaction reference (migration 003)
+  api.use('/my-registration', guard.requireReady, guard.requireReady003, myreg.pub);
 
   // ----- existing administrator dashboard: the two new tabs (same admin login + session as before)
   api.use('/manage/registrations', guard.requireReady, regs.managerRouter({
@@ -28,6 +32,8 @@ function mountApi(api) {
   }));
   api.use('/manage/bookshop', guard.requireReady, shop.admin);
   api.use('/manage/payments', guard.requireReady, pays.admin);
+  // payment verification for administrators (they keep full oversight; same logic and audit trail as the Secretariat's)
+  api.use('/manage/payment-verification', guard.requireReady, guard.requireReady003, verification.verificationRouter({ guard: [requireAuth], actor: adminActor }));
 
   // ----- Secretariat workspace: separate login, separate cookie
   const s = express.Router();
@@ -41,6 +47,8 @@ function mountApi(api) {
     guard: [sec.requireStaff('registrations')], actor: staffActor, isAdmin: () => false,
     audit: (req, action, resource, id, details) => audit(req, staffActor(req), action, resource, id, details),
   }));
+  // only staff the Lead has given the "Verify registration payments" permission (the Lead always has it)
+  s.use('/payment-verification', guard.requireReady003, verification.verificationRouter({ guard: [sec.requireStaff('payment_verification')], actor: staffActor }));
   api.use('/sec', s);
 }
 
@@ -60,7 +68,7 @@ let timers = [];
 function startJobs() {
   const shop = require('./bookshop/service');
   const sec = require('./secretariat/auth');
-  const tick = async () => { if (await guard.isReady()) { try { await shop.releaseExpired(); await sec.purgeSessions(); } catch (e) { console.error('[jobs]', e.message); } } };
+  const tick = async () => { if (await guard.isReady()) { try { await shop.releaseExpired(); await sec.purgeSessions(); if (await guard.isReady003()) await require('./registrations/receipts').purgeLookupAttempts(); } catch (e) { console.error('[jobs]', e.message); } } };
   timers.push(setInterval(tick, 60 * 1000).unref());
 }
 

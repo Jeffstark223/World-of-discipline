@@ -100,3 +100,5 @@ provider-independent **payment framework** were added on top of this project. Ev
 **[docs/SECRETARIAT_BOOKSHOP_GUIDE.md](docs/SECRETARIAT_BOOKSHOP_GUIDE.md)** (install safely, create the first Secretariat Lead, use it, roll back).
 New commands: `npm run migrate`, `npm run create-secretariat`, `npm run reset-secretariat-password`, `npm run create-patria`, `npm run test:extension`.
 The database change is one additive migration: `supabase/migrations/002_secretariat_registrations_bookshop.sql` (with a matching `_DOWN.sql`).
+
+**Manual payment verification, receipts and Check My Registration:** see **[docs/PAYMENT_VERIFICATION_GUIDE.md](docs/PAYMENT_VERIFICATION_GUIDE.md)** (needs `supabase/migrations/003_manual_payment_verification.sql`).

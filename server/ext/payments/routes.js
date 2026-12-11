@@ -50,7 +50,7 @@ pub.post('/webhook/:provider', webhookLimiter, async (req, res) => {
 
 /** What the browser needs after starting a payment (never any secret). */
 function publicInit(init) {
-  return init.action === 'redirect' ? { action: 'redirect', url: init.url } : { action: 'instructions', text: init.text, status_url: init.returnUrl };
+  return init.action === 'redirect' ? { action: 'redirect', url: init.url } : { action: 'instructions', text: init.text, account: init.account || null, status_url: init.returnUrl };
 }
 
 // ---- test simulator (exists ONLY when PAYMENT_TEST_MODE=true on a non-live server) ----
@@ -98,6 +98,13 @@ admin.put('/settings', async (req, res) => {
   }
   if ('method_mobile_money' in b) v.method_mobile_money = isTrue(b.method_mobile_money) ? '1' : '0';
   if ('method_card' in b) v.method_card = isTrue(b.method_card) ? '1' : '0';
+  if ('manual_account_name' in b) v.manual_account_name = cleanStr(b.manual_account_name, 120);
+  if ('manual_account_number' in b) {
+    const n = cleanStr(b.manual_account_number, 40);
+    if (n && !/^[0-9A-Za-z][0-9A-Za-z \-\/]{3,39}$/.test(n)) throw new HttpError(400, 'The account / Mobile Money number can only contain letters, digits, spaces and dashes.', { manual_account_number: 'Letters, digits, spaces and dashes only' });
+    v.manual_account_number = n;
+  }
+  if ('manual_bank_name' in b) v.manual_bank_name = cleanStr(b.manual_bank_name, 120);
   if ('settlement_notes' in b) v.settlement_notes = String(b.settlement_notes || '').slice(0, 1000).trim();
 
   const next = { ...cur, ...v };
@@ -105,7 +112,7 @@ admin.put('/settings', async (req, res) => {
     const p = registry.get(next.provider);
     if (next.provider === 'none' || !p) throw new HttpError(400, 'Choose a payment provider before turning payments on.', { provider: 'Choose a provider' });
     if (!p.isConfigured(next)) {
-      throw new HttpError(400, p.id === 'manual' ? 'Write the payment instructions customers should follow (at least 10 characters) before turning on manual payments.'
+      throw new HttpError(400, p.id === 'manual' ? 'Write the payment instructions customers should follow (at least 10 characters), or fill in the account name and number, before turning on manual payments.'
         : `${p.label} is not fully configured: its credentials (${p.requiredEnv.join(', ')}) are missing from the server settings.`, p.id === 'manual' ? { manual_instructions: 'Required' } : undefined);
     }
   }
@@ -117,6 +124,11 @@ admin.put('/settings', async (req, res) => {
 /** Record that a MANUAL payment has been received. Administrators only (financial control). */
 admin.post('/:kind(registration|bookshop)/:reference/confirm', async (req, res) => {
   const b = req.body || {};
+  if (req.params.kind === 'registration' && await require('../guard').isReady003()) {
+    // with migration 003 applied this is the same verification as the Secretariat's (records who confirmed it and when, atomically)
+    const out = await require('../registrations/verification').verify(req.params.reference, adminActor(req), req, { note: cleanStr(b.note, 300), transactionReference: cleanStr(b.provider_reference, 80), allowNoReference: true });
+    return res.json({ status: out.payment.status, receipt_number: out.payment.receipt_number });
+  }
   const out = await svc.confirmManually(req.params.kind, req.params.reference, { providerReference: cleanStr(b.provider_reference, 80), note: cleanStr(b.note, 300) }, adminActor(req), req);
   res.json({ status: out.payment.status, receipt_number: out.payment.receipt_number });
 });

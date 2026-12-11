@@ -22,4 +22,27 @@ async function requireReady(req, res, next) {
   if (await isReady()) return next();
   res.status(503).json({ error: 'This feature is not set up yet: the database migration 002 has not been applied. See docs/SECRETARIAT_BOOKSHOP_GUIDE.md.' });
 }
-module.exports = { check, isReady, requireReady };
+
+/**
+ * Migration 003 (manual payment verification, registration receipts, Check My Registration) is a separate, later step.
+ * Until it is applied, registration and payment behave exactly as before 003 existed and only the new 003 features answer
+ * with a clear "not set up yet" message. This is what makes it safe to deploy the code before running the SQL.
+ */
+let ready3 = false; let last3 = 0;
+async function isReady003() {
+  if (ready3) return true;
+  if (Date.now() - last3 < 10000) return false;
+  last3 = Date.now();
+  try {
+    const r = await db.get(`SELECT to_regclass('reg_lookup_attempts') a, to_regclass('reg_registrations') b`);
+    const c = r && r.a && r.b ? await db.get(`SELECT 1 AS x FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'registration_payments' AND column_name = 'transaction_reference'`) : null;
+    ready3 = !!c;
+  } catch { ready3 = false; }
+  return ready3;
+}
+async function requireReady003(req, res, next) {
+  if (await isReady003()) return next();
+  res.status(503).json({ error: 'This feature is not set up yet: database migration 003 has not been applied. See docs/PAYMENT_VERIFICATION_GUIDE.md.' });
+}
+
+module.exports = { check, isReady, requireReady, isReady003, requireReady003 };

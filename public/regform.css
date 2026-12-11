@@ -56,3 +56,20 @@ textarea.rf-input { min-height: 110px; resize: vertical; }
    its last column was clipped; this stacks it. The same fix could be applied to the older pages' own CSS if wanted. */
 @media (max-width: 860px) { .footer-inner { grid-template-columns: 1fr 1fr !important; gap: 2rem !important; } }
 @media (max-width: 520px) { .footer-inner { grid-template-columns: 1fr !important; } .footer-tagline { max-width: none !important; } .footer-bottom { justify-content: center !important; text-align: center; } }
+
+/* ---- registration receipt, payment box, Check My Registration (migration 003 pages) ---- */
+.rcpt .rc-kind { color: #2d7d7d; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; font-size: .8rem; }
+.rcpt .rc-status { font-weight: 800; text-align: center; padding: .85rem 1rem; border-radius: 10px; margin: 0 0 1.2rem; letter-spacing: .03em; line-height: 1.35; }
+.rcpt .rc-ok { background: #e9f6f1; color: #14563d; border: 1px solid #bfe3d3; }
+.rcpt .rc-wait { background: #fff6e0; color: #6b4a00; border: 1px solid #f0d99a; }
+.rcpt .rc-bad { background: #fdecea; color: #7a1d16; border: 1px solid #f3c1bc; }
+.rcpt .rc-sub { font-weight: 400; color: #555; }
+.rcpt .rc-steps { border-top: 1px dashed #d9d9d9; padding-top: 1rem; margin-top: .4rem; }
+.rcpt .rc-steps h2 { font-size: 1.05rem; margin: 0 0 .5rem; }
+.rcpt .rc-steps ol { margin: 0; padding-left: 1.25rem; line-height: 1.65; color: #333; }
+.rcpt .rc-foot { color: #777; font-size: .8rem; margin: 1.2rem 0 0; }
+.rc-actions { display: flex; flex-wrap: wrap; gap: .7rem; justify-content: center; margin-top: 1.2rem; }
+.rc-pay dl { display: grid; grid-template-columns: 150px 1fr; gap: .35rem 1rem; margin: .7rem 0 0; }
+.rc-pay dt { color: #4a6f6f; } .rc-pay dd { margin: 0; font-weight: 600; word-break: break-word; }
+.rc-refform { display: grid; gap: .6rem; }
+@media (max-width: 520px) { .rcpt { padding: 1.2rem; } .rcpt dl, .rc-pay dl { grid-template-columns: 1fr; gap: .1rem; } .rcpt dd, .rc-pay dd { margin-bottom: .55rem; } }

@@ -24,7 +24,7 @@ const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const MODULES = {
   documents: 'Documents & Reports', minutes: 'Meeting Minutes', meetings: 'Meetings & Calendar', members: 'Membership Records',
   members_sensitive: 'Members: see contact details & private notes', attendance: 'Attendance', communications: 'Communications',
-  registrations: 'Registrations', decisions: 'Decisions & Action Points', archives: 'Archives', platforms: 'Platform Management',
+  registrations: 'Registrations', payment_verification: 'Verify registration payments (check the church account, mark paid or rejected)', decisions: 'Decisions & Action Points', archives: 'Archives', platforms: 'Platform Management',
   confidential: 'Read & write CONFIDENTIAL records',
 };
 const MODULE_KEYS = Object.keys(MODULES);

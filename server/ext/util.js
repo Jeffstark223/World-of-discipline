@@ -43,4 +43,17 @@ const isTrue = (v) => v === true || v === 1 || v === '1' || v === 'true' || v ==
 const baseUrl = (req) => config.publicBaseUrl || `${req.protocol}://${req.get('host')}`;
 const PHONE_RE = /^\+?[0-9][0-9 ()\-]{5,18}[0-9]$/;
 
-module.exports = { PHONE_RE, baseUrl, toMinor, fmtMoney, randomCode, token, sameToken, slugify, todayUtc, pageParams, intIn, need, isTrue };
+/**
+ * A phone number reduced to a comparable key, so 0244 123 456, +233 244 123 456 and 233244123456 are the same person.
+ * Returns '' when there are too few digits to mean anything (an empty/garbage number must NEVER match another).
+ */
+function phoneKey(input) {
+  let d = String(input || '').replace(/\D/g, '');
+  if (d.startsWith('00')) d = d.slice(2);
+  if (d.startsWith('233') && d.length >= 11) d = d.slice(3);
+  if (d.startsWith('0')) d = d.slice(1);
+  return d.length >= 7 ? d : '';
+}
+const samePhone = (a, b) => { const x = phoneKey(a); const y = phoneKey(b); return !!x && x === y; };
+
+module.exports = { phoneKey, samePhone, PHONE_RE, baseUrl, toMinor, fmtMoney, randomCode, token, sameToken, slugify, todayUtc, pageParams, intIn, need, isTrue };

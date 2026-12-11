@@ -19,6 +19,7 @@
 
   W.regManager = function (opts) {
     const base = opts.base, isAdmin = !!opts.isAdmin;
+    const verifier = opts.verifyBase ? W.payVerifier({ base: opts.verifyBase }) : null; // payment verification (migration 003)
     let box;
 
     /* ------------------------------ shell with tabs ------------------------------ */
@@ -26,10 +27,10 @@
       box = el;
       const tab = (params && params.get('tab')) || 'programmes';
       el.innerHTML = `<div class="tabs" role="tablist" style="display:flex;gap:.4rem;margin-bottom:1.2rem;flex-wrap:wrap">
-        ${[['programmes', 'Programmes'], ['participants', 'Participants'], ['overview', 'Overview']].map(([k, l]) => `<button class="btn ${k === tab ? 'btn-primary' : 'btn-ghost'}" data-tab="${k}" role="tab" aria-selected="${k === tab}">${l}</button>`).join('')}</div><div id="regBody">${skeleton()}</div>`;
+        ${[['programmes', 'Programmes'], ['participants', 'Participants'], ...(opts.verifyBase ? [['payments', 'Payment verification']] : []), ['overview', 'Overview']].map(([k, l]) => `<button class="btn ${k === tab ? 'btn-primary' : 'btn-ghost'}" data-tab="${k}" role="tab" aria-selected="${k === tab}">${l}</button>`).join('')}</div><div id="regBody">${skeleton()}</div>`;
       $$('[data-tab]', el).forEach((b) => b.onclick = () => { const u = new URL(location.href); location.hash = location.hash.split('?')[0] + '?tab=' + b.dataset.tab; });
       const body = $('#regBody', el);
-      try { await ({ programmes, participants, overview }[tab] || programmes)(body, params); } catch (e) { body.innerHTML = errorState(e); }
+      try { await ({ programmes, participants, payments: (bd) => (opts.verifyBase ? verifier(bd) : programmes(bd)), overview }[tab] || programmes)(body, params); } catch (e) { body.innerHTML = errorState(e); }
     }
 
     /* ------------------------------ programmes ------------------------------ */
@@ -210,13 +211,15 @@
       const val = (a) => { const v = a.value; return v === null || v === '' ? '<em style="color:var(--muted)">No answer</em>' : Array.isArray(v) ? esc(v.join(', ')) : esc(String(v)); };
       const m = modal({ title: r.participant_name || 'Registration', size: 'lg', body: `<p style="margin:0 0 1rem">${esc(r.programme_name)} · <code>${esc(r.reference)}</code> · ${pill(REG, r.status)} ${pill(PAY, r.payment_status)}</p>
         <h3 style="margin:.2rem 0 .6rem">Responses</h3><dl class="dl">${r.answers.map((a) => `<dt>${esc(a.field_label)}${a.removed ? ' <small>(question since removed)</small>' : ''}</dt><dd style="white-space:pre-wrap">${val(a)}</dd>`).join('') || '<dd>None</dd>'}</dl>
-        <h3 style="margin:1.2rem 0 .6rem">Payments</h3>${r.payments.length ? `<table class="tbl"><thead><tr><th>Reference</th><th>Amount</th><th>Status</th><th></th></tr></thead><tbody>${r.payments.map((p) => `<tr><td>${esc(p.reference)}<br><small style="color:var(--muted)">${esc(p.provider)} · ${W.dt(p.created_at)}</small></td><td>${money(p.amount_minor)}</td><td>${badge(p.status, p.status === 'successful' ? 'ok' : p.status === 'pending' ? 'warn' : 'bad')}${p.failure_reason ? `<br><small style="color:var(--danger)">${esc(p.failure_reason)}</small>` : ''}</td>
-          <td class="actions">${p.receipt_path ? `<a class="btn btn-ghost btn-sm" href="${esc(p.receipt_path)}" target="_blank" rel="noopener">Receipt ${esc(p.receipt_number || '')}</a>` : ''}${p.can_confirm_manually ? `<button class="btn btn-primary btn-sm" data-confirm="${esc(p.reference)}">Mark as received</button>` : ''}</td></tr>`).join('')}</tbody></table>` : `<p style="color:var(--muted)">${r.fee_minor ? 'No payment attempt recorded.' : 'This registration was free: no payment required.'}</p>`}
+        <h3 style="margin:1.2rem 0 .6rem">Payments</h3>${r.payments.length ? `<table class="tbl"><thead><tr><th>Reference</th><th>Amount</th><th>Status</th><th></th></tr></thead><tbody>${r.payments.map((p) => `<tr><td>${esc(p.reference)}<br><small style="color:var(--muted)">${esc(p.provider)} · ${W.dt(p.created_at)}</small>${p.transaction_reference ? `<br><small>Transaction ref: <code>${esc(p.transaction_reference)}</code></small>` : ''}${p.reviewed_by_name ? `<br><small style="color:var(--muted)">${p.status === 'successful' ? 'Verified' : 'Reviewed'} by ${esc(p.reviewed_by_name)} · ${W.dt(p.reviewed_at)}</small>` : ''}${p.review_note ? `<br><small style="color:var(--muted)">${esc(p.review_note)}</small>` : ''}</td><td>${money(p.amount_minor)}</td><td>${badge(p.status, p.status === 'successful' ? 'ok' : p.status === 'pending' ? 'warn' : 'bad')}${p.failure_reason ? `<br><small style="color:var(--danger)">${esc(p.failure_reason)}</small>` : ''}</td>
+          <td class="actions">${p.receipt_path ? `<a class="btn btn-ghost btn-sm" href="${esc(p.receipt_path)}" target="_blank" rel="noopener">Receipt ${esc(p.receipt_number || '')}</a>` : ''}${p.can_confirm_manually ? `<button class="btn btn-primary btn-sm" data-confirm="${esc(p.reference)}">${verifier ? 'Review &amp; verify' : 'Mark as received'}</button>` : ''}</td></tr>`).join('')}</tbody></table>` : `<p style="color:var(--muted)">${r.fee_minor ? 'No payment attempt recorded.' : 'This registration was free: no payment required.'}</p>`}
+        ${r.participant_receipt_path ? `<p style="margin:1.2rem 0 0"><a class="btn btn-ghost btn-sm" href="${esc(r.participant_receipt_path)}" target="_blank" rel="noopener">View participant receipt ${esc(r.receipt_number || '')}</a></p>` : ''}
         <h3 style="margin:1.2rem 0 .6rem">Notes (internal)</h3><textarea class="input" id="rnote" rows="3" maxlength="500">${esc(r.internal_notes)}</textarea>`,
         footer: `${r.status !== 'cancelled' ? '<button class="btn btn-ghost" data-act="cancel">Cancel registration</button>' : '<button class="btn btn-ghost" data-act="reinstate">Reinstate</button>'}${isAdmin && r.status === 'pending_payment' ? '<button class="btn btn-ghost" data-act="waive">Waive payment</button>' : ''}<span class="grow"></span><button class="btn btn-primary" data-act="note">Save note</button><button class="btn btn-ghost" data-close>Close</button>` });
       m.el.addEventListener('click', async (e) => {
         try {
           const c = e.target.closest('[data-confirm]');
+          if (c && verifier) { m.close(); return verifier.open(c.dataset.confirm, reload); } // same review screen the Secretariat uses
           if (c) {
             const ref = prompt('Optional: the Mobile Money / bank reference you saw for this payment:'); if (ref === null) return;
             await api('POST', `/api/manage/payments/registration/${c.dataset.confirm}/confirm`, { provider_reference: ref }); toast('Payment recorded. The registration is confirmed.'); m.close(); return reload();

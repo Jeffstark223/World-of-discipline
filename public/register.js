@@ -64,14 +64,31 @@
     rf.form.addEventListener('submit', function (e) { e.preventDefault(); submit(); });
   }
 
+  function payStep(r) {
+    var W = window.WODReceipt; var tok = '';
+    try { tok = new URL(r.receipt_url, location.origin).searchParams.get('t') || ''; } catch (e) { tok = ''; }
+    app.innerHTML = '<div class="wx-card"><h1 style="font-family:\'Playfair Display\',Georgia,serif;font-size:1.7rem;margin:0 0 .5rem">Your registration is saved. Now pay.</h1>' +
+      '<p style="margin:0 0 .3rem">Registration reference: <span class="wx-ref">' + esc(r.reference) + '</span></p>' +
+      '<p style="color:#555;margin:0 0 1.2rem;font-size:.95rem">Please keep this reference. <strong>You are not registered successfully until your payment has been checked and confirmed by the Secretariat.</strong></p>' +
+      '<h2 style="font-size:1.1rem;margin:0 0 .6rem">Step 1: Make your payment</h2>' + W.payBox({ text: r.payment.text, account_name: r.payment.account && r.payment.account.account_name, account_number: r.payment.account && r.payment.account.account_number, bank_name: r.payment.account && r.payment.account.bank_name }, r.amount_minor, r.reference) +
+      '<h2 style="font-size:1.1rem;margin:1.5rem 0 .6rem">Step 2: Enter your transaction reference</h2>' + W.refForm('P', '') +
+      '<p style="margin:1.3rem 0 0;color:#555;font-size:.92rem">Not ready yet? <a href="' + esc(r.receipt_url) + '">View my receipt</a> and add the reference later. Your receipt link is private; you can also use <a href="/check-registration">Check My Registration</a> with your reference and phone number.</p></div>';
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    W.wireRefForm(app, 'P', r.reference, tok, function () { location.href = r.receipt_url + '&saved=1'; });
+  }
+
   function done(r, p) {
     window.scrollTo({ top: 0, behavior: 'smooth' });
     if (r.status === 'confirmed') {
       app.innerHTML = '<div class="wx-card wx-center"><div style="font-size:2.6rem;color:#2d7d7d;line-height:1" aria-hidden="true">✓</div><h1 style="font-family:\'Playfair Display\',Georgia,serif;font-size:1.9rem;margin:.6rem 0">Registration received</h1>' +
         '<p style="white-space:pre-line;color:#333;line-height:1.7">' + esc(r.message) + '</p><p>Your reference: <span class="wx-ref">' + esc(r.reference) + '</span></p><p style="color:#666;font-size:.9rem">Please keep this reference.</p>' +
+        (r.receipt_url ? '<p style="margin-top:1.4rem"><a class="wx-btn" href="' + esc(r.receipt_url) + '">View / print my receipt</a></p><p style="color:#666;font-size:.88rem;margin:.6rem 0 0">Your receipt confirms that no payment is required. You can find it again any time with <a href="/check-registration">Check My Registration</a>.</p>' : '') +
         '<p style="margin-top:1.4rem"><a class="wx-btn ghost" href="/">Back to the website</a></p></div>';
       return;
     }
+    // paid, manual payment (migration 003): show the church\'s payment details, then ask for the transaction reference. Nothing is confirmed yet.
+    if (r.needs_transaction_reference && r.receipt_url && window.WODReceipt && r.payment && r.payment.action === 'instructions') return payStep(r);
+    if (r.receipt_url && !r.payment) { location.href = r.receipt_url; return; } // e.g. the form was submitted twice: the receipt page shows how to pay
     // paid: the registration is NOT confirmed yet. It is confirmed only after the server verifies the payment.
     var pay = r.payment, redirect = pay && pay.action === 'redirect' ? safeUrl(pay.url) : null;
     if (redirect) { app.innerHTML = '<div class="wx-card wx-center"><div class="wx-spin"></div><p>Taking you to the secure payment page…</p><p><a href="' + esc(redirect) + '">Continue</a></p></div>'; location.href = redirect; return; }

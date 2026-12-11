@@ -8,6 +8,8 @@ const db = require('../../db');
 const { HttpError, validate, cleanStr, isDate } = require('../../lib');
 const { toMinor, randomCode, slugify, todayUtc, PHONE_RE } = require('../util');
 const pay = require('../payments/service');
+const guard = require('../guard');
+const receipts = require('./receipts');
 const { activeProvider } = pay;
 
 const FIELD_TYPES = ['short_answer', 'long_answer', 'email', 'phone', 'number', 'multiple_choice', 'checkboxes', 'dropdown', 'date'];
@@ -150,6 +152,11 @@ async function setStatus(id, status) {
     const n = (await db.get('SELECT COUNT(*)::int AS c FROM reg_fields WHERE programme_id = $1 AND archived_at IS NULL', [id])).c;
     if (n === 0) throw new HttpError(409, 'Add at least one question to the form before publishing.');
     if (cur.payment_mode === 'paid' && cur.fee_minor <= 0) throw new HttpError(409, 'Set a registration fee before publishing a paid programme.');
+    if (cur.payment_mode === 'paid' && (await guard.isReady003())) {
+      // participants find their registration and receipt again with their reference + the phone number they registered with
+      const hasPhone = (await db.get(`SELECT COUNT(*)::int AS c FROM reg_fields WHERE programme_id = $1 AND archived_at IS NULL AND role = 'phone'`, [id])).c;
+      if (!hasPhone) throw new HttpError(409, 'A paid programme needs a Phone number question (marked as the phone question), so participants can look up their registration and receipt later.');
+    }
   }
   if (status === 'draft') {
     if ((await impactOf(id)).total > 0) throw new HttpError(409, 'A programme that already has registrations cannot go back to draft. Close or unpublish it instead.');
@@ -354,6 +361,7 @@ async function submit(slug, body, { baseUrl }) {
     ({ provider } = await activeProvider());
     if (!provider) throw new HttpError(503, 'Online payment for this programme is not available yet. Please try again later, or contact the church office.');
   }
+  const withReceipt = await guard.isReady003(); // false until migration 003 is applied: then registration behaves exactly as it did before
   const created = await db.tx(async (t) => {
     const fresh = await t.get('SELECT status, opens_on, closes_on FROM reg_programmes WHERE id = $1', [p.id]);
     if (!availability(fresh).accepting) throw new HttpError(409, 'Registration for this programme has just closed.');
@@ -371,6 +379,8 @@ async function submit(slug, body, { baseUrl }) {
       await t.run('INSERT INTO reg_answers (registration_id, field_id, field_label, field_type, value) VALUES ($1,$2,$3,$4,$5::jsonb)', [reg.id, f.id, f.label, f.field_type, JSON.stringify(clean[f.id] ?? null)]);
     }
     const payment = paid ? await pay.createPayment('registration', t, { subjectId: reg.id, amountMinor: p.fee_minor, providerId: provider.id }) : null;
+    // every registration gets its receipt (number + private link) in the same transaction that creates it
+    if (withReceipt) reg = await receipts.ensureReceiptTx(t, reg.id);
     return { reg, payment };
   });
   let init = null; let initError = false;
@@ -382,13 +392,17 @@ async function submit(slug, body, { baseUrl }) {
 }
 
 function resultFor(p, reg, payment, baseUrl, duplicate, init, initError) {
-  if (reg.status === 'confirmed') return { reference: reg.reference, status: 'confirmed', message: p.confirmation_message || defaultConfirmation(p), programme: p.name, duplicate: !!duplicate };
+  const receiptUrl = reg.access_token ? receipts.receiptPath(reg) : null; // null until migration 003 is applied
+  if (reg.status === 'confirmed') return { reference: reg.reference, status: 'confirmed', message: p.confirmation_message || defaultConfirmation(p), programme: p.name, duplicate: !!duplicate, receipt_url: receiptUrl, receipt_number: reg.receipt_number || null };
   const statusUrl = payment ? `/payment-status.html?kind=registration&ref=${encodeURIComponent(payment.reference)}&t=${encodeURIComponent(payment.access_token)}` : null;
   return {
     reference: reg.reference, status: reg.status, programme: p.name, duplicate: !!duplicate,
     message: 'Your registration has been received and will be confirmed once your payment is verified.',
     status_url: statusUrl,
-    payment: init ? (init.action === 'redirect' ? { action: 'redirect', url: init.url } : { action: 'instructions', text: init.text, status_url: init.returnUrl }) : null,
+    receipt_url: receiptUrl, receipt_number: reg.receipt_number || null, amount_minor: reg.fee_minor,
+    // the participant is asked for their transaction reference only when the church takes payment manually
+    needs_transaction_reference: !!(receiptUrl && init && init.action === 'instructions'),
+    payment: init ? (init.action === 'redirect' ? { action: 'redirect', url: init.url } : { action: 'instructions', text: init.text, account: init.account || null, status_url: init.returnUrl }) : null,
     payment_start_failed: !!initError,
   };
 }
@@ -399,6 +413,8 @@ const loadReg = (paymentRow) => db.get(`SELECT r.*, p.name AS programme_name, p.
 
 pay.registerKind('registration', {
   table: 'registration_payments', fk: 'registration_id', prefix: 'REG', receiptPrefix: 'WOD-R', receiptSeq: 'registration_receipt_seq', auditResource: 'registration_payments',
+  // one receipt number per REGISTRATION (so it never changes when a payment is confirmed or a provider is replaced later)
+  async receiptNumber(t, p) { return (await guard.isReady003()) ? (await receipts.ensureReceiptTx(t, p.registration_id)).receipt_number : undefined; },
   async onSuccess(t, p) {
     const r = await t.get('SELECT * FROM reg_registrations WHERE id = $1 FOR UPDATE', [p.registration_id]);
     if (r.status === 'cancelled') { await t.run(`UPDATE reg_registrations SET payment_status = 'paid', updated_at = now() WHERE id = $1`, [r.id]); return; } // paid after cancellation: stays cancelled, flagged for an administrator
@@ -414,7 +430,8 @@ pay.registerKind('registration', {
   async canRetry(p) { const r = await loadReg(p); return !!r && r.status === 'pending_payment' && ['published', 'closed'].includes(r.programme_status); },
   async publicSummary(p) {
     const r = await loadReg(p);
-    return { title: r.programme_name, subject_reference: r.reference, participant_name: r.participant_name, programme_slug: r.slug,
+    const receipt_url = (await guard.isReady003()) ? receipts.receiptPath(await receipts.ensureReceipt(r.id)) : null;
+    return { title: r.programme_name, subject_reference: r.reference, participant_name: r.participant_name, programme_slug: r.slug, receipt_url,
       registration_status: r.status, message: p.status === 'successful' ? (r.confirmation_message || defaultConfirmation({ name: r.programme_name })) : '' };
   },
   async payer(p) { const r = await loadReg(p); return { name: r.participant_name, email: r.participant_email, phone: r.participant_phone }; },

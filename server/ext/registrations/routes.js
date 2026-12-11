@@ -6,6 +6,8 @@ const { baseUrl, pageParams } = require('../util');
 const { sendCSV } = require('../csv');
 const { submitLimiter, lookupLimiter } = require('../limits');
 const svc = require('./service');
+const guard = require('../guard');
+const receipts = require('./receipts');
 
 const idOr404 = (v, what = 'Item') => { const id = toId(v); if (!id) throw new HttpError(404, `${what} not found.`); return id; };
 const cell = (v) => (Array.isArray(v) ? v.join('; ') : v === null || v === undefined ? '' : String(v));
@@ -131,13 +133,16 @@ function managerRouter(ctx) {
     if (!reg) throw new HttpError(404, 'Registration not found.');
     const answers = await db.all(`SELECT a.id, a.field_label, a.field_type, a.value, (f.archived_at IS NOT NULL OR f.id IS NULL) AS removed
       FROM reg_answers a LEFT JOIN reg_fields f ON f.id = a.field_id WHERE a.registration_id = $1 ORDER BY COALESCE(f.display_order, 9999), a.id`, [id]);
+    const v3 = await guard.isReady003(); // migration 003: transaction references, who verified, the participant's receipt
+    const receipt = v3 ? await receipts.ensureReceipt(id) : null;
     const payments = (await db.all('SELECT * FROM registration_payments WHERE registration_id = $1 ORDER BY id', [id])).map((p) => ({
       reference: p.reference, amount_minor: p.amount_minor, currency: p.currency, status: p.status, provider: p.provider, method: p.method, failure_reason: p.failure_reason,
       receipt_number: p.receipt_number, verified_at: p.verified_at, created_at: p.created_at,
+      ...(v3 ? { transaction_reference: p.transaction_reference, reference_submitted_at: p.reference_submitted_at, reviewed_by_name: p.reviewed_by_name, reviewed_at: p.reviewed_at, review_note: p.review_note } : {}),
       receipt_path: p.status === 'successful' ? `/receipt.html?kind=registration&ref=${encodeURIComponent(p.reference)}&t=${encodeURIComponent(p.access_token)}` : null,
       can_confirm_manually: ctx.isAdmin(req) && p.provider === 'manual' && p.status === 'pending',
     }));
-    res.json({ ...reg, answers, payments });
+    res.json({ ...reg, access_token: undefined, answers, payments, ...(receipt ? { receipt_number: receipt.receipt_number, participant_receipt_path: receipts.receiptPath(receipt) } : {}) });
   });
 
   r.post('/registrations/:id/action', async (req, res) => {

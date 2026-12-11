@@ -2,7 +2,8 @@
 /** Payment settings (table payment_settings). Contains NO secrets: provider credentials live only in environment variables. */
 const db = require('../../db');
 
-const KEYS = ['provider', 'enabled', 'display_name', 'manual_instructions', 'manual_hold_hours', 'method_mobile_money', 'method_card', 'settlement_notes'];
+const KEYS = ['provider', 'enabled', 'display_name', 'manual_instructions', 'manual_hold_hours', 'method_mobile_money', 'method_card', 'settlement_notes',
+  'manual_account_name', 'manual_account_number', 'manual_bank_name']; // the last three: structured account details shown to participants (migration 003)
 
 async function getSettings() {
   const rows = await db.all('SELECT key, value FROM payment_settings');
@@ -19,4 +20,12 @@ async function saveSettings(values, who) {
     }
   });
 }
-module.exports = { getSettings, saveSettings, KEYS };
+/** What a participant is shown for a manual payment. Everything comes from the settings an administrator saved; nothing is hard-coded. */
+const paymentDetails = (s) => ({
+  text: String(s.manual_instructions || ''),
+  account_name: String(s.manual_account_name || ''),
+  account_number: String(s.manual_account_number || ''),
+  bank_name: String(s.manual_bank_name || ''),
+});
+
+module.exports = { getSettings, saveSettings, paymentDetails, KEYS };

@@ -230,6 +230,9 @@
   /* ---------------- registrations (shared engine) ---------------- */
   P.registrations = { title: 'Registrations', render: W.regManager({ base: `${A}/registrations`, isAdmin: false }) };
 
+  /* ---------------- payment verification (needs the "Verify registration payments" permission) ---------------- */
+  P.payments = { title: 'Payment verification', render: W.payVerifier({ base: `${A}/payment-verification` }) };
+
   /* ---------------- platform management ---------------- */
   P.platforms = { title: 'Platform Management', render: (box) => mount(box, {
     endpoint: `${A}/platforms`, singular: 'platform', plural: 'platforms', addLabel: 'Add platform', emptyIcon: 'link', noDelete: !isLead(),
@@ -267,7 +270,7 @@
   } };
 
   /* ---------------- shell ---------------- */
-  const NAV = () => [['dashboard', 'Dashboard', 'dashboard'], ['documents', 'Documents & Reports', 'file', 'documents'], ['minutes', 'Meeting Minutes', 'clipboard', 'minutes'], ['meetings', 'Meetings & Calendar', 'calendar', 'meetings'], ['members', 'Membership Records', 'users', 'members'], ['attendance', 'Attendance', 'check', 'attendance'], ['communications', 'Communications', 'megaphone', 'communications'], ['registrations', 'Registrations', 'clipcheck', 'registrations'], ['decisions', 'Decisions & Actions', 'list', 'decisions'], ['archives', 'Archives', 'archive', 'archives'], ['platforms', 'Platform Management', 'link', 'platforms'], ['team', 'Team & Access', 'shield', '#lead'], ['audit', 'Audit log', 'list', '#lead'], ['account', 'My account', 'user']]
+  const NAV = () => [['dashboard', 'Dashboard', 'dashboard'], ['documents', 'Documents & Reports', 'file', 'documents'], ['minutes', 'Meeting Minutes', 'clipboard', 'minutes'], ['meetings', 'Meetings & Calendar', 'calendar', 'meetings'], ['members', 'Membership Records', 'users', 'members'], ['attendance', 'Attendance', 'check', 'attendance'], ['communications', 'Communications', 'megaphone', 'communications'], ['registrations', 'Registrations', 'clipcheck', 'registrations'], ['payments', 'Payment verification', 'coins', 'payment_verification'], ['decisions', 'Decisions & Actions', 'list', 'decisions'], ['archives', 'Archives', 'archive', 'archives'], ['platforms', 'Platform Management', 'link', 'platforms'], ['team', 'Team & Access', 'shield', '#lead'], ['audit', 'Audit log', 'list', '#lead'], ['account', 'My account', 'user']]
     .filter(([, , , perm]) => !perm || (perm === '#lead' ? isLead() : can(perm)));
   let token = 0;
   function buildNav() {
