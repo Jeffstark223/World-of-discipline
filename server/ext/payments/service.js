@@ -12,7 +12,7 @@
  */
 const db = require('../../db');
 const registry = require('./registry');
-const { getSettings } = require('./settings');
+const { getSettings, paymentDetails } = require('./settings');
 const { HttpError } = require('../../lib');
 const { randomCode, token, sameToken } = require('../util');
 const { audit, systemActor } = require('../audit');
@@ -155,7 +155,8 @@ async function publicStatus(kind, reference, tok) {
   return {
     kind, reference: p.reference, status: p.status, amount_minor: p.amount_minor, currency: p.currency,
     receipt_number: p.receipt_number, receipt_available: p.status === 'successful',
-    instructions: p.status === 'pending' && p.provider === 'manual' ? settings.manual_instructions : '',
+    instructions: p.status === 'pending' && p.provider === 'manual' ? (settings.manual_instructions || 'Please make payment using the church account details below.') : '',
+    account: p.status === 'pending' && p.provider === 'manual' ? paymentDetails(settings) : null,
     failure_reason: p.status === 'failed' ? p.failure_reason : '',
     can_retry: ['failed', 'cancelled'].includes(p.status) && (await def.canRetry(p)),
     ...summary,

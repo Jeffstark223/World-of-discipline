@@ -10,10 +10,12 @@ async function exportAll(q = db) {
     tables[t.name] = await q.all(`SELECT * FROM ${t.name} ORDER BY ${order}`);
   }
   const out = { format: 'wod-backup-v1', exported_at: new Date().toISOString(), tables };
-  // Secretariat / Registrations / Bookshop / Payments data, only if migration 002 has been applied
-  if (await require('./ext/guard').isReady()) {
+  // Secretariat / Registrations / Bookshop / Payments data; migration-004 access codes are included only when available
+  const guard = require('./ext/guard');
+  if (await guard.isReady()) {
     out.extension = {};
-    for (const t of EXT_TABLES) out.extension[t.name] = await q.all(`SELECT * FROM ${t.name} ORDER BY ${t.identity ? 'id' : t.key}`);
+    const extTables = await guard.isReady004() ? EXT_TABLES : EXT_TABLES.filter((t) => t.name !== 'book_access_codes');
+    for (const t of extTables) out.extension[t.name] = await q.all(`SELECT * FROM ${t.name} ORDER BY ${t.identity ? 'id' : t.key}`);
   }
   return out;
 }

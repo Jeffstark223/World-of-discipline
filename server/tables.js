@@ -22,7 +22,7 @@ const TABLES = [
 ];
 
 /**
- * Tables added by migration 002 (Secretariat, Registrations, Bookshop, Payments), in an order that satisfies foreign keys.
+ * Tables added by migration 002 and later extensions (Secretariat, Registrations, Bookshop, Payments), in an order that satisfies foreign keys.
  * `upsert: 'key'` = a settings table that migration 002 pre-fills; restored rows replace those defaults.
  * Sessions (sec_sessions) are deliberately not backed up: everyone signs in again.
  */
@@ -55,6 +55,7 @@ const EXT_TABLES = [
   { name: 'book_orders', identity: true },
   { name: 'book_order_items', identity: true },
   { name: 'bookshop_payments', identity: true },
+  { name: 'book_access_codes', identity: true },
 ];
 
 module.exports = { TABLES, EXT_TABLES };

@@ -1,6 +1,6 @@
 # World of Discipline (WOD): Website + Admin Dashboard (CMS)
 
-A church website with a built-in admin dashboard.
+A church website with a built-in admin dashboard and a digital Bookshop for private PDF storage and online reading.
 
 | Part | Technology |
 |---|---|
@@ -15,8 +15,8 @@ A church website with a built-in admin dashboard.
 
 ## What the dashboard manages
 Sermons (with audio/video upload), Events, Ministries, Leadership, Homepage content, Vision pillars & core values,
-Gallery, Contact messages, Giving details, Social links, Site settings, Administrators, and an Activity log.
-Everything published in the dashboard appears on the public pages through the same API.
+Governors, Gallery, Contact messages, Giving details, Social links, Site settings, Administrators, and an Activity log.
+Everything published in the dashboard appears on the public pages through the same API. The public leadership page is labelled **Governors**; its existing `/leadership` URL and CMS identifiers are preserved.
 
 ## Environment variables
 
@@ -28,6 +28,7 @@ Set these in **Render → Environment** (production) or in a local `.env` file (
 | `DATABASE_URL` | **yes** | Supabase **Session pooler** connection string (with your real password) |
 | `SUPABASE_URL` | **yes** on a live server | `https://<project-ref>.supabase.co` |
 | `SUPABASE_SERVICE_ROLE_KEY` | **yes** on a live server | Supabase **secret** key (`sb_secret_…`) or legacy `service_role` key. Server only. (`SUPABASE_SECRET_KEY` is accepted as an alias.) |
+| `WOD_BOOK_CODE_SECRET` | **yes on Render** | Stable random secret used to encrypt recoverable digital-book access codes. Generate with `openssl rand -hex 32`; keep it private and do not change it after issuing codes. |
 | `SETUP_TOKEN` | to create the first admin in the browser | A secret code you invent |
 | `PORT` | no | Render sets it automatically; the server listens on it and binds `0.0.0.0` |
 | `SUPABASE_BUCKET` | no | Bucket name, default `wod-media` (created automatically as public) |
@@ -67,7 +68,7 @@ are missing, and prints exactly what to fix.
 ## How storage works
 - **Database:** every table lives in Supabase PostgreSQL. All tables have Row Level Security **on with no policies**, so Supabase's
   public REST API cannot read them; only this server (direct database connection) can.
-- **Uploads:** images and sermon audio/video are checked by their real file signature, then saved to the public `wod-media` bucket.
+- **Uploads:** images and sermon audio/video are checked by their real file signature, then saved to the public `wod-media` bucket. Digital book PDFs and confidential Secretariat files are stored in the private `wod-private` bucket and served only through authorised server routes.
   The database stores the file's public URL. Files never depend on Render's disk (which is wiped on every deploy).
   Deleting or replacing a file removes it from storage **only if no other record still uses it**.
 - **Older records** that say `/uploads/<name>` keep working: the server redirects them to the same file in Supabase.
@@ -95,10 +96,10 @@ docs/DEPLOYMENT_GUIDE.md   step-by-step deployment for beginners
 ```
 
 ## Secretariat, Registrations and Bookshop (added later)
-A separate **Secretariat workspace** (`/secretariat/`), a dynamic **registration** system (`/register/<programme>`), a public **Bookshop** and a
+A separate **Secretariat workspace** (`/secretariat/`), a dynamic **registration** system (`/register/<programme>`), a public **digital Bookshop** and a
 provider-independent **payment framework** were added on top of this project. Everything is documented in
 **[docs/SECRETARIAT_BOOKSHOP_GUIDE.md](docs/SECRETARIAT_BOOKSHOP_GUIDE.md)** (install safely, create the first Secretariat Lead, use it, roll back).
 New commands: `npm run migrate`, `npm run create-secretariat`, `npm run reset-secretariat-password`, `npm run create-patria`, `npm run test:extension`.
 The database change is one additive migration: `supabase/migrations/002_secretariat_registrations_bookshop.sql` (with a matching `_DOWN.sql`).
 
-**Manual payment verification, receipts and Check My Registration:** see **[docs/PAYMENT_VERIFICATION_GUIDE.md](docs/PAYMENT_VERIFICATION_GUIDE.md)** (needs `supabase/migrations/003_manual_payment_verification.sql`).
+**Manual payment verification, receipts and Check My Registration:** see **[docs/PAYMENT_VERIFICATION_GUIDE.md](docs/PAYMENT_VERIFICATION_GUIDE.md)** (needs `supabase/migrations/003_manual_payment_verification.sql`). Digital books, PDF uploads, access codes and the online reader are documented in **[docs/DIGITAL_BOOKSHOP_GUIDE.md](docs/DIGITAL_BOOKSHOP_GUIDE.md)** (needs migration 004).

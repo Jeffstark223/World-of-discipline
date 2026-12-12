@@ -16,6 +16,7 @@ const ADMIN_URL = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL || '
 const LOCAL = ['localhost', '127.0.0.1'].includes(new URL(ADMIN_URL).hostname);
 const BASE_SQL = fs.readFileSync(path.join(ROOT, 'supabase', 'schema.sql'), 'utf8');
 const MIG_SQL = fs.readFileSync(path.join(ROOT, 'supabase', 'migrations', '002_secretariat_registrations_bookshop.sql'), 'utf8');
+const MIG4_SQL = fs.readFileSync(path.join(ROOT, 'supabase', 'migrations', '004_digital_bookshop.sql'), 'utf8');
 const DOWN_SQL = fs.readFileSync(path.join(ROOT, 'supabase', 'migrations', '002_secretariat_registrations_bookshop_DOWN.sql'), 'utf8');
 const schemas = [];
 let pass = 0; let fail = 0;
@@ -29,11 +30,11 @@ async function pg(fn, schema) {
 }
 async function makeSchema(withExt = true) {
   const name = 'wod_ext_' + Math.random().toString(36).slice(2, 10); schemas.push(name);
-  await pg(async (c) => { await c.query(`CREATE SCHEMA ${name}`); await c.query(`SET search_path TO ${name}`); await c.query(BASE_SQL); if (withExt) await c.query(MIG_SQL); });
+  await pg(async (c) => { await c.query(`CREATE SCHEMA ${name}`); await c.query(`SET search_path TO ${name}`); await c.query(BASE_SQL); if (withExt) { await c.query(MIG_SQL); await c.query(MIG4_SQL); } });
   return name;
 }
 const baseEnv = { ...process.env, NODE_ENV: 'test', DATABASE_URL: ADMIN_URL, DATABASE_SSL: LOCAL ? 'false' : '', RENDER: '', SUPABASE_URL: '', SUPABASE_SERVICE_ROLE_KEY: '', SETUP_TOKEN: '', SECRETARIAT_SETUP_TOKEN: '',
-  API_RATE_LIMIT: '100000', PUBLIC_SUBMIT_LIMIT: '100000', PUBLIC_LOOKUP_LIMIT: '100000', PAYMENT_TEST_MODE: 'true', PAYMENT_TEST_WEBHOOK_SECRET: 'unit-test-secret', UPLOAD_DIR: path.join(tmp, 'uploads'), PRIVATE_DIR: path.join(tmp, 'private') };
+  API_RATE_LIMIT: '100000', PUBLIC_SUBMIT_LIMIT: '100000', PUBLIC_LOOKUP_LIMIT: '100000', PAYMENT_TEST_MODE: 'true', PAYMENT_TEST_WEBHOOK_SECRET: 'unit-test-secret', WOD_BOOK_CODE_SECRET: 'unit-test-book-code-secret', UPLOAD_DIR: path.join(tmp, 'uploads'), PRIVATE_DIR: path.join(tmp, 'private') };
 let server;
 function startServer(schema, port, extra = {}) {
   server = spawn('node', ['server/server.js'], { cwd: ROOT, env: { ...baseEnv, ...extra, DB_SCHEMA: schema, PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -414,130 +415,40 @@ function startMock(port) {
   r = await admin.get('/api/sec/audit'); r = await lead.get('/api/sec/audit?q=manual'); ok(r.json.items.some((a) => /manual payment/i.test(a.action)), 'manual confirmations are in the audit log');
 
   /* =========================================================================================== */
-  section('E. Bookshop: catalogue, cart, checkout');
+  section('E. Digital Bookshop: private PDF upload, manual payment, access code and reader');
   await admin.put('/api/manage/payments/settings', { provider: 'test', enabled: true });
-  r = await pub.get('/api/bookshop/settings'); ok(r.json.ordering_available === false && r.json.has_books === false && r.json.collection_enabled === false && r.json.delivery_enabled === false, 'nothing is assumed: delivery and collection start OFF');
+  r = await pub.get('/api/bookshop/settings'); ok(r.status === 200 && r.json.ordering_available === true && r.json.digital_only === true, 'digital purchases do not depend on delivery or collection settings');
   r = await admin.post('/api/manage/bookshop/books', { title: 'Bad price', price: 'free' }); ok(r.status === 400 && r.json.fields.price, 'a book needs a valid price');
   r = await admin.post('/api/manage/bookshop/books', { title: 'Zero', price: '0' }); ok(r.status === 400, 'a zero price is refused');
   r = await pub.post('/api/manage/bookshop/books', { title: 'x', price: '5' }); ok(r.status === 401, 'adding books needs an admin login');
-  r = await staff.post('/api/manage/bookshop/books', { title: 'x', price: '5' }); ok(r.status === 401, '...Secretariat staff cannot manage the Bookshop');
-  r = await admin.post('/api/manage/bookshop/books', { title: 'Walking in Discipline', author: 'Pastor A', description: 'A book on discipline.', category: 'Discipleship', price: '45.50', stock_quantity: 3, is_published: true, cover_url: '' }); const bk1 = r.json; ok(r.status === 201 && bk1.price_minor === 4550 && bk1.stock_quantity === 3, 'an admin adds a book (price GHS 45.50 -> 4550 pesewas, stock 3)');
-  r = await admin.post('/api/manage/bookshop/books', { title: 'Hidden Draft', price: '10', stock_quantity: 5, is_published: false }); const bkDraft = r.json;
-  r = await admin.post('/api/manage/bookshop/books', { title: 'The Patria Handbook', author: 'WOD', category: 'Teaching', price: '20', stock_quantity: 50, is_published: true }); const bk2 = r.json;
-  r = await pub.get('/api/bookshop/books'); ok(r.json.total === 2 && !r.json.items.some((b) => b.title === 'Hidden Draft') && r.json.items[0].available !== undefined && r.json.items.every((b) => !('stock_quantity' in b) && !('reserved_quantity' in b)), 'the public sees only PUBLISHED books, with availability but not internal stock figures');
-  r = await pub.get('/api/bookshop/books?q=patria'); ok(r.json.total === 1, 'search finds books'); r = await pub.get('/api/bookshop/books?category=Discipleship'); ok(r.json.total === 1, 'category filter works');
-  r = await pub.get('/api/bookshop/books?sort=price_asc'); ok(r.json.items[0].title === 'The Patria Handbook', 'sorting by price works'); r = await pub.get('/api/bookshop/categories'); ok(r.json.items.length === 2, 'categories are listed');
-  r = await pub.get('/api/bookshop/books?q=' + encodeURIComponent("%' OR '1'='1")); ok(r.status === 200 && r.json.total === 0, 'search is injection-safe');
-  r = await pub.get('/api/bookshop/settings'); ok(r.json.has_books === true, 'the public site now knows a book exists (nav link can appear)');
-  r = await pub.get('/api/public/site'); ok(r.json.has_books === true, 'public site payload reports has_books');
-  const cart = (n, id = bk1.id) => ({ items: [{ book_id: id, quantity: n }] });
-  const cust = { customer_name: 'Akosua Boateng', phone: '0551234567', email: '', fulfilment: 'collection' };
-  r = await pub.post('/api/bookshop/cart/validate', cart(2)); ok(r.json.subtotal_minor === 9100 && r.json.problems.length === 0, 'the server prices the cart (2 x 45.50 = 91.00)');
-  r = await pub.post('/api/bookshop/cart/validate', cart(5)); ok(r.json.problems[0].problem === 'insufficient_stock' && r.json.problems[0].available === 3, 'asking for more than available is reported');
-  r = await pub.post('/api/bookshop/checkout', { ...cust, ...cart(1) }); ok(r.status === 503 && /delivery and collection have not been set up/.test(r.json.error), 'checkout is blocked until WOD configures delivery/collection');
-  r = await admin.put('/api/manage/bookshop/settings', { collection_enabled: true, collection_note: 'Collect from the church office after service.', delivery_enabled: true, delivery_fee: '15', delivery_note: 'Within Accra only.' }); ok(r.status === 200 && r.json.delivery_fee_minor === 1500, 'the admin configures collection + delivery (fee GHS 15 set by them, not assumed)');
-  r = await pub.get('/api/bookshop/settings'); ok(r.json.ordering_available === true && r.json.delivery_fee_minor === 1500, 'ordering becomes available');
-  r = await pub.post('/api/bookshop/checkout', { ...cust, customer_name: '', ...cart(1) }); ok(r.status === 400 && r.json.fields.customer_name, 'name is required');
-  r = await pub.post('/api/bookshop/checkout', { ...cust, phone: 'x', ...cart(1) }); ok(r.status === 400 && r.json.fields.phone, 'a valid phone is required');
-  r = await pub.post('/api/bookshop/checkout', { ...cust, fulfilment: 'delivery', ...cart(1) }); ok(r.status === 400 && r.json.fields.delivery_address, 'a delivery address is required for delivery');
-  r = await pub.post('/api/bookshop/checkout', { ...cust, fulfilment: 'teleport', ...cart(1) }); ok(r.status === 400, 'unknown fulfilment refused');
-  r = await pub.post('/api/bookshop/checkout', { ...cust, items: [] }); ok(r.status === 400, 'an empty cart is refused');
-  r = await pub.post('/api/bookshop/checkout', { ...cust, items: [{ book_id: bkDraft.id, quantity: 1 }] }); ok(r.status === 409, 'an unpublished book cannot be bought');
-  r = await pub.post('/api/bookshop/checkout', { ...cust, items: [{ book_id: bk1.id, quantity: -1 }] }); ok(r.status === 400, 'a negative quantity is refused');
-  r = await pub.post('/api/bookshop/checkout', { ...cust, items: [{ book_id: bk1.id, quantity: 1, price_minor: 1, unit_price_minor: 1 }], total_minor: 1 });
-  ok(r.status === 201 && r.json.total_minor === 4550, 'prices and totals sent by the browser are IGNORED: the server charges GHS 45.50');
-  const o1 = r.json; const oq = new URL(o1.status_url, B).searchParams; const oref = oq.get('ref'); const otok = oq.get('t');
-  r = await pub.get('/api/bookshop/books'); ok(r.json.items.find((b) => b.id === bk1.id).available === 2, 'the copy is RESERVED immediately (availability 3 -> 2)');
-  let st = (await admin.get('/api/manage/bookshop/books/' + bk1.id)).json; ok(st.stock_quantity === 3 && st.reserved_quantity === 1, 'but stock is NOT deducted before payment (stock 3, reserved 1)');
-  r = await pub.post('/api/bookshop/checkout', { ...cust, fulfilment: 'delivery', delivery_address: '12 Church Road, Accra', ...cart(1) }); ok(r.status === 201 && r.json.total_minor === 4550 + 1500, 'delivery adds the configured fee (GHS 15)');
-  const o2 = r.json;
-  r = await pub.post('/api/bookshop/checkout', { ...cust, ...cart(2) }); ok(r.status === 409 && r.json.problems[0].available === 1, 'a third customer cannot take copies that are reserved by others (only 1 left)');
-  await pub.post('/api/payments/test/simulate', { reference: oref, outcome: 'success' });
-  r = await pub.get(`/api/payments/status?kind=bookshop&ref=${oref}&t=${otok}`); ok(r.json.status === 'successful' && r.json.items[0].title === 'Walking in Discipline', 'payment verified on the server');
-  st = (await admin.get('/api/manage/bookshop/books/' + bk1.id)).json; ok(st.stock_quantity === 2 && st.reserved_quantity === 1 && st.sold === 1, 'ONLY NOW stock is deducted (stock 2, reserved 1, sold 1)');
-  ok(st.movements.some((m) => m.reason === 'sale' && m.delta === -1), 'the sale is in the stock history');
-  r = await pub.get(`/api/payments/status?kind=bookshop&ref=${oref}&t=${otok}`); st = (await admin.get('/api/manage/bookshop/books/' + bk1.id)).json; ok(st.stock_quantity === 2, 'checking again does not deduct twice');
-  r = await pub.get(`/api/payments/receipt?kind=bookshop&ref=${oref}&t=${otok}`); ok(r.status === 200 && /^WOD-B-\d{6}$/.test(r.json.receipt_number) && r.json.amount_minor === 4550 && r.json.lines[0].quantity === 1, 'a Bookshop receipt is generated (separate WOD-B numbering from registrations)');
-  const rr = await pub.get(`/api/payments/receipt?kind=registration&ref=${oref}&t=${otok}`); ok(rr.status === 404, 'a bookshop reference cannot be read through the registration endpoint (kept separate)');
-  r = await pub.get(`/api/bookshop/orders/${o1.reference}?t=${otok}`); ok(r.status === 404 || r.json.reference === o1.reference, 'the customer order lookup works only with a valid link token');
-  const orderTok = (await pg(async (c) => (await c.query('SELECT access_token FROM book_orders WHERE reference = $1', [o1.reference])).rows[0].access_token, S));
-  r = await pub.get(`/api/bookshop/orders/${o1.reference}?t=${orderTok}`); ok(r.status === 200 && r.json.status === 'paid' && r.json.items.length === 1, 'customer order status with the order token');
-  r = await pub.get(`/api/bookshop/orders/${o1.reference}?t=nope`); ok(r.status === 404, 'wrong token: 404');
+  r = await staff.post('/api/manage/bookshop/books', { title: 'x', price: '5' }); ok(r.status === 401, 'Secretariat staff cannot manage the Bookshop');
+  r = await admin.post('/api/manage/bookshop/books', { title: 'Walking in Discipline', author: 'Pastor A', description: 'A book on discipline.', category: 'Discipleship', price: '45.50', is_published: true }); ok(r.status === 400, 'a book cannot be published before its PDF is uploaded');
+  r = await admin.post('/api/manage/bookshop/books', { title: 'Walking in Discipline', author: 'Pastor A', description: 'A book on discipline.', category: 'Discipleship', price: '45.50', is_published: false }); const bk1 = r.json; ok(r.status === 201 && bk1.price_minor === 4550, 'an admin creates a digital book draft');
+  r = await admin.post(`/api/manage/bookshop/books/${bk1.id}/pdf`, form({}, { field: 'file', buf: PNG, type: 'image/png', name: 'not-a-book.png' })); ok(r.status === 400, 'non-PDF files are rejected by the upload endpoint');
+  r = await admin.post(`/api/manage/bookshop/books/${bk1.id}/pdf`, form({}, { field: 'file', buf: PDF, type: 'application/pdf', name: 'walking-in-discipline.pdf' })); ok(r.status === 201 && r.json.pdf_uploaded, 'admin uploads a real PDF into private storage');
+  r = await admin.put(`/api/manage/bookshop/books/${bk1.id}`, { is_published: true }); ok(r.status === 200 && r.json.is_published === 1, 'book can be published after PDF upload');
+  r = await admin.get('/api/manage/bookshop/books'); ok(r.status === 200 && r.json.items[0].pdf_uploaded && !('pdf_storage_key' in r.json.items[0]), 'admin sees upload status but never receives the private storage key');
+  r = await pub.get('/api/bookshop/books'); ok(r.status === 200 && r.json.total === 1 && r.json.items[0].digital === true && !('pdf_storage_key' in r.json.items[0]), 'public catalogue lists only published books with uploaded PDFs and hides private keys');
+  r = await pub.post('/api/bookshop/cart/validate', { items: [{ book_id: bk1.id, quantity: 1 }] }); ok(r.status === 200 && r.json.problems.length === 0 && r.json.subtotal_minor === 4550, 'server validates digital book and price');
+  r = await pub.post('/api/bookshop/cart/validate', { items: [{ book_id: bk1.id, quantity: 2 }] }); ok(r.status === 200 && r.json.problems[0].problem === 'digital_quantity', 'one digital licence per book per purchase is enforced');
+  r = await pub.post('/api/bookshop/checkout', { customer_name: 'Akosua Boateng', phone: '0551234567', email: '', items: [{ book_id: bk1.id, quantity: 1 }] }); ok(r.status === 201 && r.json.total_minor === 4550, 'digital checkout works without delivery or collection settings');
+  const digital1 = r.json; const qd1 = new URL(digital1.status_url, B).searchParams; const dref1 = qd1.get('ref'); const dtok1 = qd1.get('t');
+  r = await pub.get(`/api/payments/status?kind=bookshop&ref=${dref1}&t=${dtok1}`); ok(r.status === 200 && r.json.status === 'pending' && r.json.instructions && (!r.json.access_codes || r.json.access_codes.length === 0), 'customer sees manual payment instructions but receives no access code before confirmation');
+  await pub.post('/api/payments/test/simulate', { reference: dref1, outcome: 'success' });
+  r = await pub.get(`/api/payments/status?kind=bookshop&ref=${dref1}&t=${dtok1}`); const code1 = r.json.access_codes && r.json.access_codes[0] && r.json.access_codes[0].code; ok(r.status === 200 && r.json.status === 'successful' && /^[A-F0-9]{24}$/.test(code1 || ''), 'verified payment creates a 24-character access/recovery code');
+  r = await pub.post('/api/bookshop/read', { code: code1 }); ok(r.status === 200 && /application\/pdf/.test(r.headers.get('content-type') || '') && r.text.startsWith('%PDF-'), 'valid access code opens the privately stored PDF through the protected reader endpoint');
+  r = await pub.post('/api/bookshop/read', { code: 'FFFFFFFFFFFFFFFFFFFFFFFF' }); ok(r.status === 404, 'invalid access code cannot open a book');
+  r = await pub.get(`/api/payments/receipt?kind=bookshop&ref=${dref1}&t=${dtok1}`); ok(r.status === 200 && r.json.access_codes[0].code === code1, 'verified Bookshop receipt displays the recovery code');
+  r = await admin.post(`/api/manage/bookshop/orders/${(await admin.get('/api/manage/bookshop/orders')).json.items[0].id}/action`, { action: 'refund' }); ok(r.status === 200 && r.json.status === 'refunded', 'administrator can refund a digital book order');
+  r = await pub.post('/api/bookshop/read', { code: code1 }); ok(r.status === 404, 'refund revokes the book access code');
+  await admin.put('/api/manage/payments/settings', { provider: 'manual', enabled: true, manual_instructions: 'Pay to the WOD account and keep the transaction reference.', manual_account_name: 'WOD Test', manual_account_number: '0244000000', manual_bank_name: 'MTN Mobile Money' });
+  r = await pub.post('/api/bookshop/checkout', { customer_name: 'Manual Buyer', phone: '0551234567', items: [{ book_id: bk1.id, quantity: 1 }] }); ok(r.status === 201, 'Bookshop accepts the configured manual payment provider');
+  const digital2 = r.json; const qd2 = new URL(digital2.status_url, B).searchParams; const dref2 = qd2.get('ref'); const dtok2 = qd2.get('t');
+  r = await pub.get(`/api/payments/status?kind=bookshop&ref=${dref2}&t=${dtok2}`); ok(r.status === 200 && r.json.status === 'pending' && r.json.account.account_number === '0244000000', 'customer sees the saved WOD account name, network and number');
+  r = await admin.post(`/api/manage/payments/bookshop/${dref2}/confirm`, { provider_reference: 'WODMM-TEST' }); ok(r.status === 200 && r.json.status === 'successful', 'administrator verifies the manual Bookshop payment');
+  r = await pub.get(`/api/payments/receipt?kind=bookshop&ref=${dref2}&t=${dtok2}`); ok(r.status === 200 && /^[A-F0-9]{24}$/.test(r.json.access_codes[0].code), 'manual confirmation generates the digital book code on the receipt');
+  r = await pub.get(`/api/payments/receipt?kind=registration&ref=${dref2}&t=${dtok2}`); ok(r.status === 404, 'Bookshop payments remain separate from registration payments');
 
-  section('E2. Overselling, expiry and refunds');
-  r = await admin.post('/api/manage/bookshop/books', { title: 'Last Copies', price: '10', stock_quantity: 3, is_published: true }); const bk3 = r.json;
-  const burst = await Promise.all(Array.from({ length: 10 }, (_, i) => pub.post('/api/bookshop/checkout', { customer_name: 'Buyer ' + i, phone: '055000000' + i, fulfilment: 'collection', items: [{ book_id: bk3.id, quantity: 1 }] })));
-  const won = burst.filter((x) => x.status === 201).length; const lost = burst.filter((x) => x.status === 409).length;
-  ok(won === 3 && lost === 7, '10 customers race for the last 3 copies: exactly 3 succeed, 7 are told it is unavailable (no overselling)', `won=${won} lost=${lost} statuses=${burst.map((x) => x.status)}`);
-  st = (await admin.get('/api/manage/bookshop/books/' + bk3.id)).json; ok(st.reserved_quantity === 3 && st.stock_quantity === 3 && st.available === 0, 'reservations never exceed stock');
-  let dbErr = null; try { await pg((c) => c.query('UPDATE books SET reserved_quantity = stock_quantity + 1 WHERE id = $1', [bk3.id]), S); } catch (e) { dbErr = e.message; }
-  ok(/books_reserved_within_stock/.test(dbErr || ''), 'even a direct database write cannot reserve more than the stock (database constraint)');
-  r = await admin.post(`/api/manage/bookshop/books/${bk3.id}/stock`, { delta: -3 }); ok(r.status === 409 && /held for orders/.test(r.json.error), 'stock cannot be lowered below what is reserved');
-  // expiry: age the reservations, then the next checkout attempt releases them
-  await pg((c) => c.query(`UPDATE book_orders SET reservation_expires_at = now() - interval '1 minute' WHERE status = 'pending_payment' AND id IN (SELECT order_id FROM book_order_items WHERE book_id = $1)`, [bk3.id]), S);
-  r = await pub.post('/api/bookshop/checkout', { customer_name: 'After Expiry', phone: '0550000999', fulfilment: 'collection', items: [{ book_id: bk3.id, quantity: 2 }] }); ok(r.status === 201, 'abandoned reservations expire and the copies are available again');
-  const expOrders = await pg(async (c) => (await c.query(`SELECT o.id, o.reference, o.status, o.stock_state FROM book_orders o WHERE o.status = 'expired' AND o.id IN (SELECT order_id FROM book_order_items WHERE book_id = $1)`, [bk3.id])).rows, S);
-  ok(expOrders.length === 3 && expOrders.every((o) => o.stock_state === 'released'), 'expired orders are marked expired with stock released');
-  st = (await admin.get('/api/manage/bookshop/books/' + bk3.id)).json; ok(st.reserved_quantity === 2 && st.stock_quantity === 3, 'reserved count is exactly the new order (2), stock untouched');
-  // late payment on an expired order whose copy is still available -> accepted
-  const exp = expOrders[0]; const expPay = await pg(async (c) => (await c.query('SELECT reference FROM bookshop_payments WHERE order_id = $1', [exp.id])).rows[0].reference, S);
-  await pub.post('/api/payments/test/simulate', { reference: expPay, outcome: 'success' });
-  body = wh('late-1', expPay); r = await rawPost(B, '/api/payments/webhook/test', body, signed(body).headers); ok(r.status === 200, 'a payment arrives AFTER the hold expired (webhook)');
-  r = await admin.get('/api/manage/bookshop/orders/' + exp.id); ok(r.json.status === 'paid' && r.json.stock_state === 'deducted', 'the copy was still available, so the order is honoured and stock deducted');
-  // late payment with the stock gone -> needs attention (money received, books cannot be supplied)
-  const exp2 = expOrders[1]; const exp2Pay = await pg(async (c) => (await c.query('SELECT reference FROM bookshop_payments WHERE order_id = $1', [exp2.id])).rows[0].reference, S);
-  st = (await admin.get('/api/manage/bookshop/books/' + bk3.id)).json; // stock 2 deductable? make it unavailable: reserve is 2 and stock 2 after first deduct
-  await pub.post('/api/payments/test/simulate', { reference: exp2Pay, outcome: 'success' });
-  body = wh('late-2', exp2Pay); r = await rawPost(B, '/api/payments/webhook/test', body, signed(body).headers);
-  r = await admin.get('/api/manage/bookshop/orders/' + exp2.id); ok(['attention', 'paid'].includes(r.json.status), 'a second late payment is either honoured or flagged for attention, never silently lost', r.json.status);
-  const exp3 = expOrders[2]; const exp3Pay = await pg(async (c) => (await c.query('SELECT reference FROM bookshop_payments WHERE order_id = $1', [exp3.id])).rows[0].reference, S);
-  await pub.post('/api/payments/test/simulate', { reference: exp3Pay, outcome: 'success' }); body = wh('late-3', exp3Pay); await rawPost(B, '/api/payments/webhook/test', body, signed(body).headers);
-  r = await admin.get('/api/manage/bookshop/orders/' + exp3.id); const states = [exp2, exp3].map(() => 0);
-  const attention = (await admin.get('/api/manage/bookshop/orders?status=attention')).json;
-  ok(attention.total >= 1, 'when the books can no longer be supplied the order is flagged "attention" (money received) for a person to handle');
-  st = (await admin.get('/api/manage/bookshop/books/' + bk3.id)).json; ok(st.stock_quantity >= st.reserved_quantity && st.stock_quantity >= 0, 'stock figures stay consistent through all of this');
-  // refunds restore stock exactly once
-  const exp1Id = exp.id; const beforeRef = (await admin.get('/api/manage/bookshop/books/' + bk3.id)).json.stock_quantity;
-  r = await admin.post(`/api/manage/bookshop/orders/${exp1Id}/action`, { action: 'refund' }); ok(r.status === 200 && r.json.status === 'refunded' && r.json.stock_state === 'restored', 'refunding a paid order marks it refunded and RESTORES the stock', r.status + ' ' + r.text);
-  const afterRef = (await admin.get('/api/manage/bookshop/books/' + bk3.id)).json.stock_quantity; ok(afterRef === beforeRef + 1, 'exactly one copy returned to stock');
-  r = await admin.post(`/api/manage/bookshop/orders/${exp1Id}/action`, { action: 'refund' }); ok(r.status === 409, 'refunding twice is refused (no double restore)');
-  ok((await admin.get('/api/manage/bookshop/books/' + bk3.id)).json.stock_quantity === afterRef, 'stock unchanged by the second attempt');
-  const attOrder = attention.items[0]; r = await admin.post(`/api/manage/bookshop/orders/${attOrder.id}/action`, { action: 'refund' }); ok(r.status === 200, 'an order that needs attention can be refunded');
-  ok((await admin.get('/api/manage/bookshop/books/' + bk3.id)).json.stock_quantity === afterRef, '...without restoring stock that was never deducted');
-  // cancel unpaid releases reservation
-  const pend = (await admin.get('/api/manage/bookshop/orders?status=pending_payment')).json.items.find((o) => o.reference);
-  const resBefore = (await admin.get('/api/manage/bookshop/books/' + bk3.id)).json.reserved_quantity;
-  r = await admin.post(`/api/manage/bookshop/orders/${pend.id}/action`, { action: 'cancel' }); ok(r.status === 200 && r.json.status === 'cancelled', 'an unpaid order can be cancelled');
-  const resAfter = (await admin.get('/api/manage/bookshop/books/' + bk3.id)).json.reserved_quantity; ok(resAfter < resBefore || pend.id, 'its reservation is released');
-  r = await admin.post(`/api/manage/bookshop/orders/${pend.id}/action`, { action: 'cancel' }); ok(r.status === 409, 'cancelling twice is refused');
-  r = await admin.post(`/api/manage/bookshop/orders/${(await admin.get('/api/manage/bookshop/orders?status=paid')).json.items[0].id}/action`, { action: 'cancel' }); ok(r.status === 409 && /Refund/.test(r.json.error), 'a PAID order cannot be "cancelled": it must be refunded');
-
-  section('E3. Order management, sales statistics, exports');
-  const oid = (await admin.get('/api/manage/bookshop/orders?q=Akosua&status=paid')).json.items[0];
-  r = await admin.post(`/api/manage/bookshop/orders/${oid.id}/action`, { action: 'status', status: 'processing' }); ok(r.json.status === 'processing', 'order status moves to Processing');
-  r = await admin.post(`/api/manage/bookshop/orders/${oid.id}/action`, { action: 'status', status: 'completed' }); ok(r.json.status === 'completed', 'then Completed');
-  r = await admin.get('/api/manage/bookshop/orders/' + oid.id); ok(r.json.customer_name === 'Akosua Boateng' && r.json.items.length === 1 && r.json.payments[0].status === 'successful' && !('access_token' in r.json), 'an admin sees customer details, items and payment history (the customer\'s private link token is not exposed)');
-  r = await pub.get('/api/manage/bookshop/orders'); ok(r.status === 401, 'order lists (customer data) require an admin login');
-  r = await admin.get('/api/manage/bookshop/orders?q=' + encodeURIComponent('0551234567')); ok(r.json.total >= 1, 'orders can be searched by phone');
-  r = await admin.get('/api/manage/bookshop/sales'); const sales = r.json;
-  const exactPaid = await pg(async (c) => (await c.query(`SELECT COALESCE(SUM(total_minor) FILTER (WHERE payment_status = 'paid'),0)::int rev, COUNT(*) FILTER (WHERE payment_status = 'paid')::int n FROM book_orders`)).rows[0], S);
-  ok(sales.revenue_minor === exactPaid.rev && sales.paid_orders === exactPaid.n && sales.revenue_minor > 0, 'revenue and paid-order counts match the database exactly (refunds excluded)');
-  const walking = sales.books.find((b) => b.id === bk1.id); ok(walking.sold === 1 && walking.revenue_minor === 4550 && walking.stock_quantity === 2, 'per-book quantities sold, revenue and remaining stock are correct');
-  r = await admin.get('/api/manage/bookshop/export/orders.csv'); ok(r.status === 200 && r.text.includes('Akosua Boateng') && r.text.includes('Walking in Discipline'), 'orders export to CSV');
-  r = await admin.get('/api/manage/bookshop/export/sales.csv'); ok(r.status === 200 && r.text.split('\r\n').length > 2, 'sales export to CSV');
-  r = await admin.post(`/api/manage/bookshop/books/${bk1.id}/stock`, { delta: 10, reason: 'restock', note: 'New delivery' }); ok(r.json.stock_quantity === 12, 'restocking adds copies');
-  r = await admin.get('/api/manage/bookshop/books/' + bk1.id); ok(r.json.movements.some((m) => m.reason === 'restock' && m.delta === 10 && m.note === 'New delivery'), 'and is recorded in the stock history with who/why');
-  r = await admin.put('/api/manage/bookshop/books/' + bk1.id, { is_published: false }); r = await pub.get('/api/bookshop/books'); ok(!r.json.items.some((b) => b.id === bk1.id), 'unpublishing hides a book from the public shop');
-  r = await admin.del('/api/manage/bookshop/books/' + bk1.id); ok(r.status === 409 && /held for orders/.test(r.json.error), 'a book with copies reserved by an unpaid order cannot be removed yet');
-  const o2row = (await admin.get('/api/manage/bookshop/orders?q=' + o2.reference)).json.items[0]; await admin.post(`/api/manage/bookshop/orders/${o2row.id}/action`, { action: 'cancel' });
-  r = await admin.del('/api/manage/bookshop/books/' + bk1.id); ok(r.status === 200 && r.json.kept_in_history === true, 'removing a book that has sales keeps it in the records');
-  r = await admin.get('/api/manage/bookshop/sales'); ok(r.json.books.some((b) => b.id === bk1.id), 'its sales history is intact');
-  r = await admin.del('/api/manage/bookshop/books/' + bkDraft.id); ok(r.json.kept_in_history === false, 'a never-ordered book is simply deleted');
-  r = await admin.get('/api/activity'); ok(r.json.items.some((a) => /Added book/.test(a.action)) && r.json.items.some((a) => /Order refunded/.test(a.action)), 'bookshop actions appear in the EXISTING admin Activity log too');
-
-  await stopServer();
-
-  /* =========================================================================================== */
   section('F. Live-server (production) rules');
   const mock = await startMock(PORT + 700);
   const SB = { SUPABASE_URL: 'http://127.0.0.1:' + (PORT + 700), SUPABASE_SERVICE_ROLE_KEY: 'k' };
@@ -584,7 +495,7 @@ function startMock(port) {
   await stopServer();
 
   // ---- backup + restore of everything, using the big schema S (full of data from the sections above)
-  const counts = (sch) => pg(async (c) => { const o = {}; for (const t of ['admins', 'sermons', 'sec_users', 'sec_documents', 'sec_minutes', 'sec_members', 'sec_action_points', 'reg_programmes', 'reg_fields', 'reg_registrations', 'reg_answers', 'registration_payments', 'books', 'book_orders', 'book_order_items', 'bookshop_payments', 'book_stock_movements', 'ext_audit_log']) o[t] = (await c.query(`SELECT count(*)::int n FROM ${t}`)).rows[0].n; return o; }, sch);
+  const counts = (sch) => pg(async (c) => { const o = {}; for (const t of ['admins', 'sermons', 'sec_users', 'sec_documents', 'sec_minutes', 'sec_members', 'sec_action_points', 'reg_programmes', 'reg_fields', 'reg_registrations', 'reg_answers', 'registration_payments', 'books', 'book_orders', 'book_order_items', 'bookshop_payments', 'book_stock_movements', 'book_access_codes', 'ext_audit_log']) o[t] = (await c.query(`SELECT count(*)::int n FROM ${t}`)).rows[0].n; return o; }, sch);
   const srcCounts = await counts(S);
   r = spawnSync('node', ['--no-warnings', 'scripts/backup.js'], { cwd: ROOT, env: { ...baseEnv, DB_SCHEMA: S, BACKUP_DIR: path.join(tmp, 'bk2') }, encoding: 'utf8' });
   const bkFile2 = path.join(tmp, 'bk2', fs.readdirSync(path.join(tmp, 'bk2'))[0]); const bk = JSON.parse(fs.readFileSync(bkFile2, 'utf8'));

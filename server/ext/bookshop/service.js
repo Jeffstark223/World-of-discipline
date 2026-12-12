@@ -13,9 +13,13 @@
  * Prices always come from the database at checkout; the browser's cart is never trusted.
  */
 const db = require('../../db');
+const crypto = require('crypto');
+const { config } = require('../../config');
+const storage = require('../../storage');
 const { HttpError, validate, cleanStr, toId } = require('../../lib');
 const { toMinor, randomCode, token, PHONE_RE, intIn } = require('../util');
 const pay = require('../payments/service');
+const guard = require('../guard');
 
 /* ------------------------------ settings ------------------------------ */
 async function getShopSettings() {
@@ -72,6 +76,7 @@ function cleanBook(body, { partial }) {
 
 async function createBook(body, actor) {
   const v = cleanBook(body, { partial: false });
+  if (v.is_published) throw new HttpError(400, 'Upload the book PDF first, then publish the book.');
   const stock = body.stock_quantity === undefined || body.stock_quantity === '' ? 0 : intIn(Number(body.stock_quantity), 0, 1000000);
   if (stock === null) throw new HttpError(400, 'Stock must be a whole number (0 or more).', { stock_quantity: 'Enter a whole number' });
   return db.tx(async (t) => {
@@ -86,6 +91,7 @@ async function updateBook(id, body) {
   const cur = await db.get('SELECT * FROM books WHERE id = $1 AND deleted_at IS NULL', [id]);
   if (!cur) throw new HttpError(404, 'Book not found.');
   const v = cleanBook(body, { partial: true });
+  if (v.is_published && !cur.pdf_storage_key) throw new HttpError(400, 'Upload the book PDF before publishing it.', { is_published: 'Upload the PDF first' });
   if ('is_published' in v) v.is_published = v.is_published ? 1 : 0;
   const keys = Object.keys(v);
   if (!keys.length) return cur;
@@ -116,12 +122,27 @@ async function removeBook(id) {
     return { book: b, kept: true };
   }
   await db.run('DELETE FROM books WHERE id = $1', [id]);
+  if (b.pdf_storage_key) await storage.removePrivate(b.pdf_storage_key);
   return { book: b, kept: false };
 }
 
 /* ------------------------------ public catalogue ------------------------------ */
 const publicBook = (b) => ({ id: b.id, title: b.title, author: b.author, description: b.description, category: b.category, isbn: b.isbn,
-  price_minor: b.price_minor, cover_url: b.cover_url, available: Math.max(0, b.stock_quantity - b.reserved_quantity) });
+  price_minor: b.price_minor, cover_url: b.cover_url, available: 99, digital: true });
+
+function codeKey() {
+  const secret = String(config.bookCodeSecret || '').trim();
+  if (!secret) {
+    const error = new Error('WOD_BOOK_CODE_SECRET is required to protect digital-book access codes.');
+    error.code = 'WOD_CONFIG';
+    throw error;
+  }
+  // Keep the existing SHA-256 -> AES-256-GCM key derivation and ciphertext format.
+  return crypto.createHash('sha256').update(secret, 'utf8').digest();
+}
+function encryptCode(value) { const iv = crypto.randomBytes(12); const c = crypto.createCipheriv('aes-256-gcm', codeKey(), iv); const data = Buffer.concat([c.update(value, 'utf8'), c.final()]); return [iv.toString('base64'), c.getAuthTag().toString('base64'), data.toString('base64')].join('.'); }
+function decryptCode(value) { const [iv, tag, data] = String(value).split('.'); const d = crypto.createDecipheriv('aes-256-gcm', codeKey(), Buffer.from(iv, 'base64')); d.setAuthTag(Buffer.from(tag, 'base64')); return Buffer.concat([d.update(Buffer.from(data, 'base64')), d.final()]).toString('utf8'); }
+function hashCode(value) { return crypto.createHash('sha256').update(String(value).trim().toUpperCase()).digest('hex'); }
 
 async function priceLines(items, { lock = false, t = db } = {}) {
   if (!Array.isArray(items) || !items.length || items.length > 50) throw new HttpError(400, 'Your cart is empty.');
@@ -138,9 +159,10 @@ async function priceLines(items, { lock = false, t = db } = {}) {
   for (const id of ids) {
     const b = byId.get(id); const q = merged.get(id);
     if (!b) { problems.push({ book_id: id, problem: 'no_longer_available', message: 'This book is no longer available.' }); continue; }
-    const available = Math.max(0, b.stock_quantity - b.reserved_quantity);
-    if (q > available) problems.push({ book_id: id, title: b.title, problem: 'insufficient_stock', available, message: available === 0 ? `"${b.title}" is out of stock.` : `Only ${available} cop${available === 1 ? 'y' : 'ies'} of "${b.title}" available.` });
-    lines.push({ book_id: id, title: b.title, unit_price_minor: b.price_minor, quantity: q, line_minor: b.price_minor * q, cover_url: b.cover_url, available });
+    if (!b.pdf_storage_key) { problems.push({ book_id: id, title: b.title, problem: 'book_file_missing', message: `"${b.title}" is not available for digital reading yet.` }); continue; }
+    if (q !== 1) problems.push({ book_id: id, title: b.title, problem: 'digital_quantity', message: `Only one digital copy of "${b.title}" can be purchased per order.` });
+    const available = 99;
+    lines.push({ book_id: id, title: b.title, unit_price_minor: b.price_minor, quantity: 1, line_minor: b.price_minor, cover_url: b.cover_url, available });
   }
   return { lines, problems };
 }
@@ -154,7 +176,7 @@ async function validateCart(items) {
 /* ------------------------------ checkout ------------------------------ */
 async function releaseReservation(t, order) {
   const items = await t.all('SELECT book_id, quantity FROM book_order_items WHERE order_id = $1 ORDER BY book_id', [order.id]);
-  for (const it of items) await t.run('UPDATE books SET reserved_quantity = GREATEST(reserved_quantity - $1, 0), updated_at = now() WHERE id = $2', [it.quantity, it.book_id]);
+  if (order.fulfilment !== 'digital') for (const it of items) await t.run('UPDATE books SET reserved_quantity = GREATEST(reserved_quantity - $1, 0), updated_at = now() WHERE id = $2', [it.quantity, it.book_id]);
 }
 /** Re-take stock for an order that had been released. Returns false if the books are no longer available. */
 async function reacquire(t, order, { deduct }) {
@@ -174,54 +196,32 @@ async function reacquire(t, order, { deduct }) {
 async function checkout(body, { baseUrl }) {
   body = body || {};
   const { provider, settings: pset } = await pay.activeProvider();
-  const shop = await getShopSettings();
-  if (!provider) throw new HttpError(503, 'Online ordering is not available yet. Please check back soon.');
-  if (!shop.collection_enabled && !shop.delivery_enabled) throw new HttpError(503, 'Ordering is not available yet: delivery and collection have not been set up.');
-
-  const v = validate({
-    customer_name: { type: 'text', max: 120, required: true, label: 'Full name' },
-    email: { type: 'email', label: 'Email' },
-    delivery_address: { type: 'long', max: 500, label: 'Delivery address' },
-    customer_note: { type: 'long', max: 500 },
-  }, body);
+  if (!provider) throw new HttpError(503, 'Digital book purchases are temporarily unavailable because payment setup is incomplete. Please check back soon.');
+  const v = validate({ customer_name: { type: 'text', max: 120, required: true, label: 'Full name' }, email: { type: 'email', label: 'Email' } }, body);
   const errors = {};
   if (v.customer_name.length < 2) errors.customer_name = 'Enter your full name';
   const phone = cleanStr(body.phone, 25);
   if (!PHONE_RE.test(phone)) errors.phone = 'Enter a valid phone number';
-  const fulfilment = String(body.fulfilment || '');
-  if (!['delivery', 'collection'].includes(fulfilment)) errors.fulfilment = 'Choose delivery or collection';
-  else if (fulfilment === 'delivery' && !shop.delivery_enabled) errors.fulfilment = 'Delivery is not available';
-  else if (fulfilment === 'collection' && !shop.collection_enabled) errors.fulfilment = 'Collection is not available';
-  if (fulfilment === 'delivery' && !v.delivery_address) errors.delivery_address = 'Enter the delivery address';
   if (Object.keys(errors).length) throw new HttpError(400, 'Please fix the highlighted fields.', errors);
-
-  await releaseExpired(); // free up stock held by abandoned checkouts before we count availability
-
-  const holdMinutes = provider.reservationMinutes(pset) || shop.reservation_minutes;
+  const holdMinutes = provider.reservationMinutes(pset) || 2880;
   const created = await db.tx(async (t) => {
     const { lines, problems } = await priceLines(body.items, { lock: true, t });
     if (problems.length) { const e = new HttpError(409, problems.map((p) => p.message).join(' '), {}); e.problems = problems; throw e; }
-    const subtotal = lines.reduce((s, l) => s + l.line_minor, 0);
-    const fee = fulfilment === 'delivery' ? shop.delivery_fee_minor : 0;
-    const total = subtotal + fee;
+    const total = lines.reduce((sum, line) => sum + line.line_minor, 0);
     if (total <= 0) throw new HttpError(400, 'This order has no payable amount.');
-    for (const l of lines) await t.run('UPDATE books SET reserved_quantity = reserved_quantity + $1, updated_at = now() WHERE id = $2', [l.quantity, l.book_id]);
     const order = await t.get(`INSERT INTO book_orders (reference, access_token, customer_name, phone, email, fulfilment, delivery_address, customer_note, subtotal_minor, delivery_fee_minor, total_minor, reservation_expires_at)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, now() + ($12 || ' minutes')::interval) RETURNING *`,
-    [`ORD-${randomCode(8)}`, token(), v.customer_name, phone, v.email, fulfilment, fulfilment === 'delivery' ? v.delivery_address : '', v.customer_note, subtotal, fee, total, String(holdMinutes)]);
-    for (const l of lines) await t.run('INSERT INTO book_order_items (order_id, book_id, title, unit_price_minor, quantity) VALUES ($1,$2,$3,$4,$5)', [order.id, l.book_id, l.title, l.unit_price_minor, l.quantity]);
+      VALUES ($1,$2,$3,$4,$5,'digital','', '',$6,0,$6, now() + ($7 || ' minutes')::interval) RETURNING *`,
+      [`ORD-${randomCode(8)}`, token(), v.customer_name, phone, v.email, total, String(holdMinutes)]);
+    for (const line of lines) await t.run('INSERT INTO book_order_items (order_id, book_id, title, unit_price_minor, quantity) VALUES ($1,$2,$3,$4,1)', [order.id, line.book_id, line.title, line.unit_price_minor]);
     const payment = await pay.createPayment('bookshop', t, { subjectId: order.id, amountMinor: total, providerId: provider.id });
     return { order, payment };
   });
-
   let init = null; let initError = false;
-  try { init = await pay.initiate('bookshop', created.payment, { payer: { name: created.order.customer_name, email: created.order.email, phone: created.order.phone }, description: `Bookshop order ${created.order.reference}`, baseUrl }); }
+  try { init = await pay.initiate('bookshop', created.payment, { payer: { name: created.order.customer_name, email: created.order.email, phone: created.order.phone }, description: `Digital book purchase ${created.order.reference}`, baseUrl }); }
   catch { initError = true; }
   const statusUrl = `/payment-status.html?kind=bookshop&ref=${encodeURIComponent(created.payment.reference)}&t=${encodeURIComponent(created.payment.access_token)}`;
-  return {
-    reference: created.order.reference, total_minor: created.order.total_minor, status_url: statusUrl, payment_start_failed: initError,
-    payment: init ? (init.action === 'redirect' ? { action: 'redirect', url: init.url } : { action: 'instructions', text: init.text, status_url: statusUrl }) : null,
-  };
+  return { reference: created.order.reference, total_minor: created.order.total_minor, status_url: statusUrl, payment_start_failed: initError,
+    payment: init ? (init.action === 'redirect' ? { action: 'redirect', url: init.url } : { action: 'instructions', text: init.text, status_url: statusUrl }) : null };
 }
 
 /** Releases stock held by orders whose payment window has passed. Runs every minute and before each checkout. */
@@ -256,7 +256,7 @@ async function orderAction(id, body, actor) {
       row = await t.get(`UPDATE book_orders SET status = 'cancelled', stock_state = 'released', payment_status = 'cancelled', updated_at = now() WHERE id = $1 RETURNING *`, [id]); label = 'Order cancelled';
     } else if (action === 'refund') {
       if (o.payment_status !== 'paid') throw new HttpError(409, 'Only a paid order can be refunded.');
-      if (o.stock_state === 'deducted') {
+      if (o.stock_state === 'deducted' && o.fulfilment !== 'digital') {
         const items = await t.all('SELECT book_id, quantity FROM book_order_items WHERE order_id = $1 ORDER BY book_id', [id]);
         for (const it of items) {
           await t.run('UPDATE books SET stock_quantity = stock_quantity + $1, updated_at = now() WHERE id = $2', [it.quantity, it.book_id]);
@@ -264,6 +264,7 @@ async function orderAction(id, body, actor) {
         }
       }
       await t.run(`UPDATE bookshop_payments SET status = 'refunded', updated_at = now() WHERE order_id = $1 AND status = 'successful'`, [id]);
+      if (o.fulfilment === 'digital') await t.run('UPDATE book_access_codes SET revoked_at = now() WHERE order_id = $1 AND revoked_at IS NULL', [id]);
       row = await t.get(`UPDATE book_orders SET status = 'refunded', payment_status = 'refunded', stock_state = CASE WHEN stock_state = 'deducted' THEN 'restored' ELSE stock_state END, updated_at = now() WHERE id = $1 RETURNING *`, [id]); label = 'Order refunded (money must be returned outside the website)';
     } else if (action === 'note') {
       row = await t.get('UPDATE book_orders SET internal_notes = $1, updated_at = now() WHERE id = $2 RETURNING *', [cleanStr(body.note, 500), id]); label = 'Edited order note';
@@ -280,7 +281,24 @@ pay.registerKind('bookshop', {
   table: 'bookshop_payments', fk: 'order_id', prefix: 'BKS', receiptPrefix: 'WOD-B', receiptSeq: 'bookshop_receipt_seq', auditResource: 'bookshop_payments',
   async onSuccess(t, p) {
     const o = await t.get('SELECT * FROM book_orders WHERE id = $1 FOR UPDATE', [p.order_id]);
-    const items = await t.all('SELECT book_id, quantity FROM book_order_items WHERE order_id = $1 ORDER BY book_id', [o.id]);
+    const items = await t.all('SELECT book_id, title, quantity FROM book_order_items WHERE order_id = $1 ORDER BY book_id', [o.id]);
+    // A late confirmed payment for a cancelled/refunded order must be reviewed manually.
+    // Keep the successful payment record, but never issue digital access for this order.
+    if (['cancelled', 'refunded'].includes(o.status)) {
+      await t.run(`UPDATE book_orders SET status = 'attention', payment_status = 'paid', paid_at = COALESCE(paid_at, now()), updated_at = now() WHERE id = $1`, [o.id]);
+      return;
+    }
+    if (o.fulfilment === 'digital') {
+      for (const item of items) {
+        const exists = await t.get('SELECT id FROM book_access_codes WHERE order_id = $1 AND book_id = $2', [o.id, item.book_id]);
+        if (!exists) {
+          const code = crypto.randomBytes(12).toString('hex').toUpperCase();
+          await t.run('INSERT INTO book_access_codes (order_id, book_id, code_hash, code_ciphertext) VALUES ($1,$2,$3,$4)', [o.id, item.book_id, hashCode(code), encryptCode(code)]);
+        }
+      }
+      await t.run(`UPDATE book_orders SET status = 'paid', payment_status = 'paid', stock_state = 'deducted', paid_at = now(), updated_at = now() WHERE id = $1`, [o.id]);
+      return;
+    }
     if (o.stock_state === 'reserved' && o.status === 'pending_payment') {
       await t.all('SELECT id FROM books WHERE id = ANY($1::int[]) ORDER BY id FOR UPDATE', [items.map((i) => i.book_id)]);
       for (const it of items) {
@@ -305,7 +323,9 @@ pay.registerKind('bookshop', {
   },
   async beforeRetry(t, old) {
     const o = await t.get('SELECT * FROM book_orders WHERE id = $1 FOR UPDATE', [old.order_id]);
-    if (o.status === 'expired') {
+    if (o.fulfilment === 'digital') {
+      await t.run(`UPDATE book_orders SET status = 'pending_payment', stock_state = 'reserved', payment_status = 'pending', reservation_expires_at = now() + interval '48 hours', updated_at = now() WHERE id = $1`, [o.id]);
+    } else if (o.status === 'expired') {
       if (!(await reacquire(t, o, { deduct: false }))) throw new HttpError(409, 'Some of these books are no longer available, so this order cannot be paid for. Please place a new order.');
       await t.run(`UPDATE book_orders SET status = 'pending_payment', stock_state = 'reserved', payment_status = 'pending', reservation_expires_at = now() + interval '30 minutes', updated_at = now() WHERE id = $1`, [o.id]);
     } else await t.run(`UPDATE book_orders SET payment_status = 'pending', updated_at = now() WHERE id = $1`, [o.id]);
@@ -313,19 +333,21 @@ pay.registerKind('bookshop', {
   async canRetry(p) { const o = await orderOf(p); return !!o && ['pending_payment', 'expired'].includes(o.status); },
   async publicSummary(p) {
     const o = await orderOf(p);
-    return { title: `Order ${o.reference}`, subject_reference: o.reference, order_status: o.status, fulfilment: o.fulfilment, items: await itemsOf(o.id), total_minor: o.total_minor,
-      message: p.status === 'successful' ? 'Thank you! Your order has been received and paid for.' : '' };
+    const access = p.status === 'successful' && o.fulfilment === 'digital' && await guard.isReady004() ? await db.all(`SELECT a.code_ciphertext, b.title FROM book_access_codes a JOIN books b ON b.id = a.book_id WHERE a.order_id = $1 AND a.revoked_at IS NULL ORDER BY a.id`, [o.id]) : [];
+    return { title: `${o.fulfilment === 'digital' ? 'Digital book purchase' : 'Bookshop order'} ${o.reference}`, subject_reference: o.reference, order_status: o.status, fulfilment: o.fulfilment, items: await itemsOf(o.id), total_minor: o.total_minor,
+      access_codes: access.map((a) => ({ title: a.title, code: decryptCode(a.code_ciphertext) })),
+      message: p.status === 'successful' ? (o.fulfilment === 'digital' ? 'Your payment has been confirmed. Your book access code is below. Keep it safe to recover your book on another device.' : 'Thank you! Your order has been received and paid for.') : '' };
   },
   async payer(p) { const o = await orderOf(p); return { name: o.customer_name, email: o.email, phone: o.phone }; },
   async description(p) { const o = await orderOf(p); return `Bookshop order ${o.reference}`; },
   async receiptData(p) {
     const o = await orderOf(p); const items = await itemsOf(o.id);
     const lines = items.map((i) => ({ label: i.title, quantity: i.quantity, unit_minor: i.unit_price_minor, amount_minor: i.unit_price_minor * i.quantity }));
-    if (o.delivery_fee_minor > 0) lines.push({ label: 'Delivery fee', quantity: 1, amount_minor: o.delivery_fee_minor });
-    return { description: `Bookshop order ${o.reference}`, payer_name: o.customer_name, payer_email: o.email, payer_phone: o.phone, lines, subject_reference: o.reference, fulfilment: o.fulfilment };
+    const access = o.fulfilment === 'digital' && await guard.isReady004() ? await db.all(`SELECT a.code_ciphertext, b.title FROM book_access_codes a JOIN books b ON b.id = a.book_id WHERE a.order_id = $1 AND a.revoked_at IS NULL ORDER BY a.id`, [o.id]) : [];
+    return { description: `${o.fulfilment === 'digital' ? 'Digital book purchase' : 'Bookshop order'} ${o.reference}`, payer_name: o.customer_name, payer_email: o.email, payer_phone: o.phone, lines, subject_reference: o.reference, fulfilment: o.fulfilment, access_codes: p.status === 'successful' ? access.map((a) => ({ title: a.title, code: decryptCode(a.code_ciphertext) })) : [] };
   },
 });
 
 module.exports = {
-  getShopSettings, saveShopSettings, createBook, updateBook, adjustStock, removeBook, publicBook, validateCart, checkout, releaseExpired, orderAction, ORDER_FLOW,
+  getShopSettings, saveShopSettings, createBook, updateBook, adjustStock, removeBook, publicBook, validateCart, checkout, releaseExpired, orderAction, ORDER_FLOW, hashCode,
 };

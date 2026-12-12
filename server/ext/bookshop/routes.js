@@ -1,6 +1,10 @@
 'use strict';
 const express = require('express');
+const crypto = require('crypto');
+const multer = require('multer');
 const db = require('../../db');
+const storage = require('../../storage');
+const { config } = require('../../config');
 const { HttpError, like, toId, isDate } = require('../../lib');
 const { requireAuth } = require('../../middleware');
 const { baseUrl, pageParams, sameToken } = require('../util');
@@ -9,6 +13,8 @@ const { submitLimiter, lookupLimiter } = require('../limits');
 const { audit, adminActor } = require('../audit');
 const pay = require('../payments/service');
 const svc = require('./service');
+const pdfUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: Math.min(config.maxDocMB || 20, 45) * 1024 * 1024, files: 1 } });
+const safeFileName = (name) => require('path').basename(String(name || 'book.pdf')).replace(/[^\w.\- ]+/g, '_').slice(0, 120) || 'book.pdf';
 
 const idOr404 = (v, what) => { const id = toId(v); if (!id) throw new HttpError(404, `${what} not found.`); return id; };
 const dateRange = (q, col, add) => {
@@ -22,11 +28,11 @@ const dateRange = (q, col, add) => {
 const pub = express.Router();
 
 pub.get('/books', lookupLimiter, async (req, res) => {
-  const where = ['is_published = 1', 'deleted_at IS NULL']; const params = []; const add = (v) => { params.push(v); return '$' + params.length; };
+  const where = ['is_published = 1', 'deleted_at IS NULL', "pdf_storage_key <> ''"]; const params = []; const add = (v) => { params.push(v); return '$' + params.length; };
   const q = String(req.query.q || '').trim().slice(0, 100);
   if (q) { const k = add(like(q)); where.push(`(title ILIKE ${k} ESCAPE '\\' OR author ILIKE ${k} ESCAPE '\\' OR description ILIKE ${k} ESCAPE '\\' OR isbn ILIKE ${k} ESCAPE '\\')`); }
   if (req.query.category) where.push(`category = ${add(String(req.query.category).slice(0, 60))}`);
-  if (req.query.in_stock === '1') where.push('stock_quantity - reserved_quantity > 0');
+
   const order = { price_asc: 'price_minor ASC, id', price_desc: 'price_minor DESC, id', title: 'lower(title), id', newest: 'created_at DESC, id DESC' }[String(req.query.sort)] || 'created_at DESC, id DESC';
   const { limit, page } = pageParams(req.query, 24);
   const W = 'WHERE ' + where.join(' AND ');
@@ -36,18 +42,25 @@ pub.get('/books', lookupLimiter, async (req, res) => {
 });
 
 pub.get('/categories', lookupLimiter, async (req, res) => {
-  const rows = await db.all("SELECT DISTINCT category FROM books WHERE is_published = 1 AND deleted_at IS NULL AND category <> '' ORDER BY category");
+  const rows = await db.all("SELECT DISTINCT category FROM books WHERE is_published = 1 AND deleted_at IS NULL AND pdf_storage_key <> '' AND category <> '' ORDER BY category");
   res.json({ items: rows.map((r) => r.category) });
 });
 
 pub.get('/settings', lookupLimiter, async (req, res) => {
-  const s = await svc.getShopSettings();
   const payments = await pay.paymentsAvailable();
-  const published = (await db.get('SELECT COUNT(*)::int AS c FROM books WHERE is_published = 1 AND deleted_at IS NULL')).c;
-  res.json({
-    collection_enabled: s.collection_enabled, collection_note: s.collection_note, delivery_enabled: s.delivery_enabled, delivery_note: s.delivery_note, delivery_fee_minor: s.delivery_fee_minor,
-    payments_available: payments, ordering_available: payments && (s.collection_enabled || s.delivery_enabled), has_books: published > 0,
-  });
+  const published = (await db.get("SELECT COUNT(*)::int AS c FROM books WHERE is_published = 1 AND deleted_at IS NULL AND pdf_storage_key <> ''")).c;
+  res.json({ payments_available: payments, ordering_available: payments, has_books: published > 0, digital_only: true });
+});
+
+/* Access codes are recovery credentials. The original PDF is never exposed as a public Storage URL. */
+pub.post('/read', lookupLimiter, async (req, res) => {
+  const code = String(req.body && req.body.code || '').trim().toUpperCase();
+  if (!/^[A-F0-9]{24}$/.test(code)) throw new HttpError(400, 'Enter the 24-character book access code from your receipt.');
+  const row = await db.get(`SELECT a.id, b.title, b.pdf_storage_key, b.pdf_original_name FROM book_access_codes a JOIN books b ON b.id = a.book_id WHERE a.code_hash = $1 AND a.revoked_at IS NULL`, [svc.hashCode(code)]);
+  if (!row || !row.pdf_storage_key) throw new HttpError(404, 'That access code is not valid, or the book is temporarily unavailable.');
+  const bytes = await storage.getPrivate(row.pdf_storage_key);
+  res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="${safeFileName(row.pdf_original_name || row.title + '.pdf')}"`, 'Cache-Control': 'no-store, private', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
+  res.send(bytes);
 });
 
 pub.post('/cart/validate', lookupLimiter, async (req, res) => res.json(await svc.validateCart(req.body && req.body.items)));
@@ -73,6 +86,21 @@ const A = (req, action, resource, id, details) => audit(req, adminActor(req), ac
 
 const SOLD = `COALESCE((SELECT SUM(i.quantity) FROM book_order_items i JOIN book_orders o ON o.id = i.order_id WHERE i.book_id = b.id AND o.stock_state = 'deducted'), 0)::int`;
 
+admin.post('/books/:id/pdf', pdfUpload.single('file'), async (req, res) => {
+  const id = idOr404(req.params.id, 'Book');
+  if (!req.file || req.file.buffer.length < 8 || req.file.buffer.slice(0, 5).toString('latin1') !== '%PDF-') throw new HttpError(400, 'Choose a valid PDF book file.');
+  const current = await db.get('SELECT id, title, pdf_storage_key FROM books WHERE id = $1 AND deleted_at IS NULL', [id]);
+  if (!current) throw new HttpError(404, 'Book not found.');
+  const key = crypto.randomBytes(16).toString('hex');
+  await storage.putPrivate(key, req.file.buffer, 'application/pdf');
+  try {
+    await db.run('UPDATE books SET pdf_storage_key = $1, pdf_original_name = $2, pdf_size_bytes = $3, pdf_uploaded_at = now(), updated_at = now() WHERE id = $4', [key, safeFileName(req.file.originalname), req.file.size, id]);
+  } catch (e) { await storage.removePrivate(key); throw e; }
+  if (current.pdf_storage_key) await storage.removePrivate(current.pdf_storage_key);
+  await A(req, 'Uploaded private digital book PDF', 'books', id, current.title);
+  res.status(201).json({ ok: true, pdf_uploaded: true, file_name: safeFileName(req.file.originalname), size_bytes: req.file.size });
+});
+
 admin.get('/books', async (req, res) => {
   const where = ['b.deleted_at IS NULL']; const params = []; const add = (v) => { params.push(v); return '$' + params.length; };
   const q = String(req.query.q || '').trim().slice(0, 100);
@@ -83,7 +111,7 @@ admin.get('/books', async (req, res) => {
   const W = 'WHERE ' + where.join(' AND ');
   const total = (await db.get(`SELECT COUNT(*)::int AS c FROM books b ${W}`, params)).c;
   const items = await db.all(`SELECT b.*, ${SOLD} AS sold, GREATEST(b.stock_quantity - b.reserved_quantity, 0) AS available FROM books b ${W} ORDER BY b.created_at DESC, b.id DESC LIMIT ${add(limit)} OFFSET ${add((page - 1) * limit)}`, params);
-  res.json({ items, total, page, pages: Math.max(1, Math.ceil(total / limit)), limit });
+  res.json({ items: items.map(({ pdf_storage_key, ...b }) => ({ ...b, pdf_uploaded: !!pdf_storage_key })), total, page, pages: Math.max(1, Math.ceil(total / limit)), limit });
 });
 admin.post('/books', async (req, res) => {
   const b = await svc.createBook(req.body || {}, adminActor(req));
@@ -94,12 +122,14 @@ admin.get('/books/:id', async (req, res) => {
   const id = idOr404(req.params.id, 'Book');
   const b = await db.get(`SELECT b.*, ${SOLD} AS sold, GREATEST(b.stock_quantity - b.reserved_quantity, 0) AS available FROM books b WHERE b.id = $1 AND b.deleted_at IS NULL`, [id]);
   if (!b) throw new HttpError(404, 'Book not found.');
-  res.json({ ...b, movements: await db.all('SELECT * FROM book_stock_movements WHERE book_id = $1 ORDER BY id DESC LIMIT 100', [id]) });
+  const { pdf_storage_key, ...safeBook } = b;
+  res.json({ ...safeBook, pdf_uploaded: !!pdf_storage_key, movements: await db.all('SELECT * FROM book_stock_movements WHERE book_id = $1 ORDER BY id DESC LIMIT 100', [id]) });
 });
 admin.put('/books/:id', async (req, res) => {
   const b = await svc.updateBook(idOr404(req.params.id, 'Book'), req.body || {});
   await A(req, 'Edited book', 'books', b.id, b.title);
-  res.json(b);
+  const { pdf_storage_key, ...safeBook } = b;
+  res.json({ ...safeBook, pdf_uploaded: !!pdf_storage_key });
 });
 admin.post('/books/:id/stock', async (req, res) => {
   const b = await svc.adjustStock(idOr404(req.params.id, 'Book'), req.body || {}, adminActor(req));
@@ -117,7 +147,7 @@ function orderFilter(q) {
   const where = []; const params = []; const add = (v) => { params.push(v); return '$' + params.length; };
   if (q.status && ['pending_payment', 'paid', 'processing', 'ready', 'completed', 'cancelled', 'refunded', 'expired', 'attention'].includes(String(q.status))) where.push(`o.status = ${add(String(q.status))}`);
   if (q.payment_status && ['pending', 'paid', 'failed', 'cancelled', 'refunded'].includes(String(q.payment_status))) where.push(`o.payment_status = ${add(String(q.payment_status))}`);
-  if (q.fulfilment && ['delivery', 'collection'].includes(String(q.fulfilment))) where.push(`o.fulfilment = ${add(String(q.fulfilment))}`);
+  if (q.fulfilment && ['delivery', 'collection', 'digital'].includes(String(q.fulfilment))) where.push(`o.fulfilment = ${add(String(q.fulfilment))}`);
   const s = String(q.q || '').trim().slice(0, 100);
   if (s) { const k = add(like(s)); where.push(`(o.reference ILIKE ${k} ESCAPE '\\' OR o.customer_name ILIKE ${k} ESCAPE '\\' OR o.phone ILIKE ${k} ESCAPE '\\' OR o.email ILIKE ${k} ESCAPE '\\')`); }
   where.push(...dateRange(q, 'o.created_at', add));

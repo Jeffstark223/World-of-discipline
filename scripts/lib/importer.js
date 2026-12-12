@@ -35,7 +35,9 @@ async function importData(data, { replace = false, dryRun = false, log = console
     throw new Error('This database already has the Secretariat / Registrations / Bookshop tables, but the backup file does not contain them (it is an older backup).\nRestoring with --replace would erase that newer data. Nothing was changed.');
   }
   const useExt = extPresent && !!extension;
-  const plan = [...TABLES, ...(useExt ? EXT_TABLES : [])].map((t) => {
+  const hasBookAccess = !!(await db.get("SELECT to_regclass('book_access_codes') AS x")).x;
+  const extTables = hasBookAccess ? EXT_TABLES : EXT_TABLES.filter((t) => t.name !== 'book_access_codes');
+  const plan = [...TABLES, ...(useExt ? extTables : [])].map((t) => {
     const src = EXT_TABLES.includes(t) ? extension : data;
     let rows = Array.isArray(src && src[t.name]) ? src[t.name] : [];
     // "migration_NNN" markers describe THIS database's schema, never the backup's: a restore must not claim a migration was applied
@@ -44,6 +46,9 @@ async function importData(data, { replace = false, dryRun = false, log = console
   });
   if (!useExt && extension && Object.values(extension).some((rows) => rows.length)) {
     log('\nNOTE: the backup contains Secretariat / Registrations / Bookshop / Payments data, but this database does not have those tables (migration 002 has not been applied). That data was NOT restored. Run  npm run migrate  and restore again to include it.');
+  }
+  if (useExt && !hasBookAccess && extension.book_access_codes && extension.book_access_codes.length) {
+    log('\nNOTE: this backup contains digital-book access codes, but the target database does not have migration 004. Those codes were NOT restored. Apply migration 004 and restore again to include them.');
   }
   const unknown = Object.keys(data).filter((k) => !TABLES.some((t) => t.name === k) && k !== 'sessions');
   if (unknown.length) log('Ignoring tables that this version does not use: ' + unknown.join(', '));

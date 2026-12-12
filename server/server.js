@@ -37,7 +37,7 @@ function createApp() {
     contentSecurityPolicy: { useDefaults: false, directives: {
       ...common, defaultSrc: ["'self'"], scriptSrc: ["'self'", "'unsafe-inline'"],
       styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
-      frameSrc: ['https://www.google.com', 'https://maps.google.com'],
+      frameSrc: ['blob:', 'https://www.google.com', 'https://maps.google.com'],
       connectSrc: ["'self'"], frameAncestors: ["'self'"], formAction: ["'self'"],
     } },
     crossOriginResourcePolicy: { policy: 'cross-origin' },

@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   var KEY = 'wod_cart_v1', listeners = [];
-  function read() { try { var a = JSON.parse(localStorage.getItem(KEY) || '[]'); return Array.isArray(a) ? a.filter(function (x) { return x && Number.isInteger(x.book_id) && Number.isInteger(x.quantity) && x.quantity > 0; }) : []; } catch (e) { return []; } }
+  function read() { try { var a = JSON.parse(localStorage.getItem(KEY) || '[]'); return Array.isArray(a) ? a.filter(function (x) { return x && Number.isInteger(x.book_id) && Number.isInteger(x.quantity) && x.quantity > 0; }).map(function (x) { return { book_id: x.book_id, quantity: 1 }; }) : []; } catch (e) { return []; } }
   function write(a) { try { localStorage.setItem(KEY, JSON.stringify(a)); } catch (e) { /* storage blocked: cart lasts for this page only */ memory = a; } fire(); }
   var memory = null;
   function get() { return memory || read(); }
@@ -12,7 +12,7 @@
     esc: function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); },
     items: get, count: function () { return get().reduce(function (n, x) { return n + x.quantity; }, 0); },
     qty: function (id) { var x = get().filter(function (i) { return i.book_id === id; })[0]; return x ? x.quantity : 0; },
-    set: function (id, q) { var a = get().filter(function (i) { return i.book_id !== id; }); if (q > 0) a.push({ book_id: id, quantity: Math.min(q, 99) }); write(a); },
+    set: function (id, q) { var a = get().filter(function (i) { return i.book_id !== id; }); if (q > 0) a.push({ book_id: id, quantity: 1 }); write(a); },
     add: function (id, n) { Shop.set(id, Shop.qty(id) + (n || 1)); },
     remove: function (id) { Shop.set(id, 0); }, clear: function () { write([]); },
     onChange: function (f) { listeners.push(f); },

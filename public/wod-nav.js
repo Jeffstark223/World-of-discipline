@@ -7,7 +7,7 @@
     ["Events", "/events"],
     ["Bookshop", "/bookshop"],
     ["Ministries", "/ministries"],
-    ["Leadership", "/leadership"],
+    ["Governors", "/leadership"],
     ["Contact", "/contact"]
   ];
 

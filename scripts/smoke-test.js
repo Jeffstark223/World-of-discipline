@@ -29,7 +29,7 @@ async function makeSchema() {
   return name;
 }
 const SCHEMA = newSchema();
-const baseEnv = { ...process.env, NODE_ENV: 'test', PORT: String(PORT), DATABASE_URL: ADMIN_URL, DB_SCHEMA: SCHEMA, UPLOAD_DIR: path.join(tmp, 'uploads'), RENDER: '', SUPABASE_URL: '', SUPABASE_SERVICE_ROLE_KEY: '', SETUP_TOKEN: '', DATABASE_SSL: new URL(ADMIN_URL).hostname === '127.0.0.1' ? 'false' : '' };
+const baseEnv = { ...process.env, NODE_ENV: 'test', PORT: String(PORT), DATABASE_URL: ADMIN_URL, DB_SCHEMA: SCHEMA, UPLOAD_DIR: path.join(tmp, 'uploads'), RENDER: '', SUPABASE_URL: '', SUPABASE_SERVICE_ROLE_KEY: '', WOD_BOOK_CODE_SECRET: 'unit-test-book-code-secret', SETUP_TOKEN: '', DATABASE_SSL: new URL(ADMIN_URL).hostname === '127.0.0.1' ? 'false' : '' };
 const env = baseEnv;
 const base = `http://localhost:${PORT}`;
 let server; let pass = 0; let fail = 0;

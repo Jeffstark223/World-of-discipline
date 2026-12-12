@@ -17,7 +17,7 @@
     let d;
     try { d = await api('GET', '/api/dashboard'); } catch (e) { box.innerHTML = errorState(e); return; }
     const s = d.stats;
-    const cards = [['Total sermons', s.sermons, '#/sermons'], ['Upcoming events', s.upcoming_events, '#/events'], ['Ministries', s.ministries, '#/ministries'], ['Leaders', s.leaders, '#/leadership'],
+    const cards = [['Total sermons', s.sermons, '#/sermons'], ['Upcoming events', s.upcoming_events, '#/events'], ['Ministries', s.ministries, '#/ministries'], ['Governors', s.leaders, '#/leadership'],
       ['Gallery items', s.gallery, '#/gallery'], ['Unread messages', s.unread_messages, '#/messages', s.unread_messages > 0], ['Active administrators', s.active_admins, '#/admins']];
     const st = d.storage;
     const banner = st.status === 'not_persistent'
@@ -86,7 +86,7 @@
     columns: [
       { label: 'Order', render: (r, i) => i + 1 },
       { label: 'Ministry', render: (r) => `<div class="cell-main">${thumb(r.image_url, false, esc(r.icon))}<div><div class="t">${esc(r.name)}</div><div class="s clip">${short(r.description)}</div></div></div>` },
-      { label: 'Leader', render: (r) => esc(r.leader_name) || '—' }, { label: 'Meets', render: (r) => `<span class="clip" style="display:block">${esc(r.meeting_info) || '—'}</span>` }, { label: 'Status', render: (r) => act(r.is_active) }],
+      { label: 'Governor', render: (r) => esc(r.leader_name) || '—' }, { label: 'Meets', render: (r) => `<span class="clip" style="display:block">${esc(r.meeting_info) || '—'}</span>` }, { label: 'Status', render: (r) => act(r.is_active) }],
     toggle: toggleBool('is_active', 'Enable', 'Disable', 'Ministry enabled', 'Ministry disabled'),
     fields: [
       { name: 'name', label: 'Ministry name', required: true, max: 120 }, { name: 'icon', label: 'Icon', half: true, max: 16, help: 'An emoji, e.g. 🙏' }, { name: 'leader_name', label: 'Leader', half: true, max: 120 },
@@ -97,19 +97,19 @@
   };
   P.ministries = { title: 'Ministries', render: W.resource(ministriesCfg) };
 
-  P.leadership = { title: 'Leadership', render: W.resource({
-    endpoint: '/api/leaders', singular: 'leader', titleField: 'name', searchPlaceholder: 'Search leaders', emptyIcon: 'user', reorder: true, modalSize: 'lg',
+  P.leadership = { title: 'Governors', render: W.resource({
+    endpoint: '/api/leaders', singular: 'governor', plural: 'governors', titleField: 'name', searchPlaceholder: 'Search governors', emptyIcon: 'user', reorder: true, modalSize: 'lg',
     filters: [{ name: 'status', label: 'Status', options: [['', 'All'], ['active', 'Active'], ['disabled', 'Disabled']] }],
     columns: [
       { label: 'Order', render: (r, i) => i + 1 },
-      { label: 'Leader', render: (r) => `<div class="cell-main">${thumb(r.image_url, true, icon('user'))}<div><div class="t">${esc(r.name)}</div><div class="s">${esc(r.position)}</div></div></div>` },
+      { label: 'Governor', render: (r) => `<div class="cell-main">${thumb(r.image_url, true, icon('user'))}<div><div class="t">${esc(r.name)}</div><div class="s">${esc(r.position)}</div></div></div>` },
       { label: 'Biography', render: (r) => `<span class="clip" style="display:block">${short(r.bio, 80) || '—'}</span>` }, { label: 'Status', render: (r) => act(r.is_active) }],
-    toggle: toggleBool('is_active', 'Enable', 'Disable', 'Leader enabled', 'Leader disabled'),
+    toggle: toggleBool('is_active', 'Enable', 'Disable', 'Governor enabled', 'Governor disabled'),
     defaults: () => ({ is_active: 1, social_links: {} }),
     fields: [
       { name: 'name', label: 'Name', required: true, max: 120, half: true }, { name: 'position', label: 'Position or title', max: 120, half: true },
       { name: 'bio', label: 'Biography', type: 'textarea', rows: 6, max: 3000 }, { name: 'image_url', label: 'Profile image', type: 'image' },
-      { name: 'social_links', label: 'Social links', type: 'social' }, { name: 'is_active', label: 'Active', type: 'checkbox', help: 'Turn off to hide this person from the website.' }],
+      { name: 'social_links', label: 'Social links', type: 'social' }, { name: 'is_active', label: 'Active', type: 'checkbox', help: 'Turn off to hide this governor from the website.' }],
   }) };
 
   /* ================= Homepage ================= */
@@ -140,7 +140,7 @@
       { name: 'mission_text', label: 'Mission (short)', type: 'textarea', rows: 3, max: 2000 }, { name: 'vision_text', label: 'Vision (short)', type: 'textarea', rows: 3, max: 2000 },
       { name: 'values_text', label: 'Values', type: 'textarea', rows: 4, max: 2000 },
       { name: 'mission_card_text', label: 'Mission (About page card)', type: 'textarea', rows: 4, max: 2000 }, { name: 'vision_card_text', label: 'Vision (About page card)', type: 'textarea', rows: 4, max: 2000 }]],
-    ['Other images', '', [{ name: 'leadership_group_image', label: 'Leadership page group photo', type: 'image' }]],
+    ['Other images', '', [{ name: 'leadership_group_image', label: 'Governors page group photo', type: 'image' }]],
   ];
   P.homepage = { title: 'Homepage', async render(box) {
     box.innerHTML = skeleton();
@@ -439,7 +439,7 @@
   } };
 
   /* ================= shell: nav, router, boot ================= */
-  const NAV = [['dashboard', 'Dashboard', 'dashboard'], ['homepage', 'Homepage', 'home'], ['sermons', 'Sermons', 'mic'], ['events', 'Events', 'calendar'], ['ministries', 'Ministries', 'users'], ['leadership', 'Leadership', 'user'],
+  const NAV = [['dashboard', 'Dashboard', 'dashboard'], ['homepage', 'Homepage', 'home'], ['sermons', 'Sermons', 'mic'], ['events', 'Events', 'calendar'], ['ministries', 'Ministries', 'users'], ['leadership', 'Governors', 'user'],
     ['gallery', 'Gallery', 'image'], ['messages', 'Messages', 'mail'], ['giving', 'Giving', 'heart'], ['registrations', 'Registrations', 'clipcheck'], ['bookshop', 'Bookshop', 'book'], ['admins', 'Admins', 'shield'], ['settings', 'Settings', 'settings'], ['activity', 'Activity log', 'list']];
   function setUnread(n) { W.state.unread = n; const b = $('#nav [data-badge]'); if (b) { b.textContent = n; b.hidden = !n; } }
   function buildNav() {

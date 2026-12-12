@@ -88,7 +88,7 @@ router.get('/public/site', async (req, res) => {
   ]);
   // additive: lets the public nav show a "Bookshop" link once at least one book is published (only after migration 002)
   let has_books = false;
-  try { if (await require('../ext/guard').isReady()) has_books = (await db.get('SELECT COUNT(*)::int AS c FROM books WHERE is_published = 1 AND deleted_at IS NULL')).c > 0; } catch { /* ignore */ }
+  try { const guard = require('../ext/guard'); if (await guard.isReady() && await guard.isReady004()) has_books = (await db.get("SELECT COUNT(*)::int AS c FROM books WHERE is_published = 1 AND deleted_at IS NULL AND pdf_storage_key <> ''")).c > 0; } catch { /* ignore */ }
   res.json({ content, pillars, core_values, giving, social, settings, has_gallery: g.c > 0, has_books });
 });
 

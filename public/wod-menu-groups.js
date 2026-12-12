@@ -28,7 +28,7 @@
   }
 
   if(list&&!list.querySelector('.nav-dropdown')){
-    dropdown('Ministries',[['/ministries','All Ministries'],['/leadership','Leadership']]);
+    dropdown('Ministries',[['/ministries','All Ministries'],['/leadership','Governors']]);
     dropdown('More',[['/bookshop','Bookshop'],['/gallery','Gallery'],['/check-registration','Check My Registration'],['/contact','Contact']]);
   }
 
@@ -52,7 +52,7 @@
       menu.appendChild(section);
     }
     group('Explore',[['/about','About'],['/sermons','Sermons'],['/events','Events']]);
-    group('Ministries',[['/ministries','All Ministries'],['/leadership','Leadership']]);
+    group('Ministries',[['/ministries','All Ministries'],['/leadership','Governors']]);
     group('More',[['/bookshop','Bookshop'],['/gallery','Gallery'],['/check-registration','Check My Registration'],['/contact','Contact']]);
   }
 })();

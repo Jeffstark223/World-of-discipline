@@ -20,7 +20,7 @@ function mountApi(api) {
 
   // ----- public (no login): generated registration pages, bookshop, payment status/receipts, provider webhooks
   api.use('/public/registrations', guard.requireReady, regs.pub);
-  api.use('/bookshop', guard.requireReady, shop.pub);
+  api.use('/bookshop', guard.requireReady, guard.requireReady004, shop.pub);
   api.use('/payments', guard.requireReady, pays.pub);
   // Check My Registration + receipt page + transaction reference (migration 003)
   api.use('/my-registration', guard.requireReady, guard.requireReady003, myreg.pub);
@@ -30,7 +30,7 @@ function mountApi(api) {
     guard: [requireAuth], actor: adminActor, isAdmin: () => true,
     audit: (req, action, resource, id, details) => audit(req, adminActor(req), action, resource, id, details),
   }));
-  api.use('/manage/bookshop', guard.requireReady, shop.admin);
+  api.use('/manage/bookshop', guard.requireReady, guard.requireReady004, shop.admin);
   api.use('/manage/payments', guard.requireReady, pays.admin);
   // payment verification for administrators (they keep full oversight; same logic and audit trail as the Secretariat's)
   api.use('/manage/payment-verification', guard.requireReady, guard.requireReady003, verification.verificationRouter({ guard: [requireAuth], actor: adminActor }));

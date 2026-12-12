@@ -44,6 +44,7 @@ const config = {
   // ---- Secretariat / Registrations / Bookshop / Payments (migration 002) ----
   privateBucket: env('SUPABASE_PRIVATE_BUCKET') || 'wod-private', // PRIVATE bucket for confidential Secretariat files
   privateDir: path.resolve(ROOT, env('PRIVATE_DIR') || './data/private'), // development only
+  bookCodeSecret: env('WOD_BOOK_CODE_SECRET'), // stable secret used to encrypt recoverable digital-book access codes
   secretariatSetupToken: env('SECRETARIAT_SETUP_TOKEN') || env('SETUP_TOKEN'), // lets you create the first Secretariat account in the browser
   publicBaseUrl: (env('PUBLIC_BASE_URL') || env('RENDER_EXTERNAL_URL')).replace(/\/+$/, ''), // used for payment return/webhook addresses
   paymentTestMode: env('PAYMENT_TEST_MODE') === 'true' && !prodLike, // the fake "test" payment provider can NEVER be enabled on a live server
@@ -69,6 +70,7 @@ function configProblems() {
   if (config.prodLike) {
     if (!config.supabaseUrl) p.push('SUPABASE_URL is not set (looks like https://xxxxxxxx.supabase.co). Uploaded images would be lost without it.');
     if (!config.supabaseServiceKey) p.push('SUPABASE_SERVICE_ROLE_KEY is not set. Uploaded images need it to be saved permanently.');
+    if (!config.bookCodeSecret) p.push('WOD_BOOK_CODE_SECRET is not set. Add a stable random secret in Render Environment to protect digital-book recovery codes.');
   } else if (config.supabaseUrl && !config.supabaseServiceKey) {
     p.push('SUPABASE_URL is set but SUPABASE_SERVICE_ROLE_KEY is missing.');
   } else if (!config.supabaseUrl && config.supabaseServiceKey) {

@@ -34,8 +34,9 @@
     var what = '<p style="color:#555;margin:0 0 .3rem">' + esc(s.title || '') + '</p><p style="margin:0 0 1rem">Reference: <span class="wx-ref">' + esc(s.subject_reference || s.reference) + '</span> &nbsp; Amount: <strong>' + money(s.amount_minor) + '</strong></p>';
     if (s.status === 'successful') {
       var rcpt = s.receipt_url || ('/receipt.html?kind=' + encodeURIComponent(kind) + '&ref=' + encodeURIComponent(ref) + '&t=' + encodeURIComponent(t)); // registrations: their one receipt
+      var access = (s.access_codes || []).map(function (a) { return '<div class="wx-notice info" style="margin:.7rem 0"><strong>' + esc(a.title) + '</strong><p style="font-family:ui-monospace,monospace;font-size:1.2rem;letter-spacing:.12em;margin:.5rem 0">' + esc(a.code) + '</p><small>Keep this code safe. You will need it to read or recover this book.</small></div>'; }).join('');
       return card('<div class="wx-center"><div style="font-size:2.6rem;color:#2d7d7d;line-height:1" aria-hidden="true">✓</div>' + h1('Payment confirmed') + '</div>' + what +
-        (s.message ? '<div class="wx-notice ok" style="white-space:pre-line">' + esc(s.message) + '</div>' : '') + items(s) +
+        (s.message ? '<div class="wx-notice ok" style="white-space:pre-line">' + esc(s.message) + '</div>' : '') + items(s) + (access ? '<h2 style="margin-top:1rem">Your book access code(s)</h2>' + access + '<p><a class="wx-btn" href="/read-book.html">Read your book online</a></p>' : '') +
         '<p style="margin-top:1.4rem;display:flex;gap:.8rem;flex-wrap:wrap"><a class="wx-btn" href="' + rcpt + '">View / print receipt</a><a class="wx-btn ghost" href="/">Back to the website</a></p>');
     }
     if (s.status === 'failed' || s.status === 'cancelled') {
@@ -47,7 +48,7 @@
     // pending
     var manual = !!s.instructions;
     card((manual ? '' : '<div class="wx-center"><div class="wx-spin"></div></div>') + h1(manual ? 'Waiting for your payment' : 'Confirming your payment…') + what +
-      (manual ? '<div class="wx-notice info"><strong>How to pay</strong><div style="white-space:pre-line;margin-top:.4rem">' + esc(s.instructions) + '</div></div><p style="color:#555;margin-top:1rem">It will be confirmed once the church has received your payment. You can come back to this page at any time with the same link.</p>'
+      (manual ? '<div class="wx-notice info"><strong>How to pay</strong><div style="white-space:pre-line;margin-top:.4rem">' + esc(s.instructions) + '</div>' + (s.account && (s.account.account_name || s.account.account_number || s.account.bank_name) ? '<dl style="margin-top:.8rem"><dt>Account name</dt><dd>' + esc(s.account.account_name || '') + '</dd><dt>Bank / Network</dt><dd>' + esc(s.account.bank_name || '') + '</dd><dt>Account / MoMo number</dt><dd><strong>' + esc(s.account.account_number || '') + '</strong></dd></dl>' : '') + '</div><p style="color:#555;margin-top:1rem">After paying, keep your transaction reference. The church will verify the payment before confirming your purchase. You can return to this page using the same link.</p>'
         : '<p style="color:#555">We are checking with the payment provider. This usually takes a few seconds. <strong>Please do not pay twice.</strong></p>') + items(s) +
       '<p style="margin-top:1.2rem"><button class="wx-btn ghost" id="refresh">Check again</button>' + (s.receipt_url ? ' <a class="wx-btn" href="' + s.receipt_url + '">View my receipt</a>' : '') + '</p>');
     if (!manual && polls < 40) { polls++; timer = setTimeout(function () { load(false); }, 4000); }

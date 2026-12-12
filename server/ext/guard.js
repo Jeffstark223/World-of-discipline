@@ -45,4 +45,24 @@ async function requireReady003(req, res, next) {
   res.status(503).json({ error: 'This feature is not set up yet: database migration 003 has not been applied. See docs/PAYMENT_VERIFICATION_GUIDE.md.' });
 }
 
-module.exports = { check, isReady, requireReady, isReady003, requireReady003 };
+
+/* Migration 004 enables the digital-only Bookshop. Existing registrations and other extensions remain available if it is pending. */
+let ready4 = false; let last4 = 0;
+async function isReady004() {
+  if (ready4) return true;
+  if (Date.now() - last4 < 10000) return false;
+  last4 = Date.now();
+  try {
+    const r = await db.get(`SELECT to_regclass('book_access_codes') AS a`);
+    const c = await db.get(`SELECT 1 AS x FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'books' AND column_name = 'pdf_storage_key'`);
+    const o = await db.get(`SELECT 1 AS x FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'book_orders' AND column_name = 'fulfilment'`);
+    ready4 = !!(r && r.a && c && o);
+  } catch { ready4 = false; }
+  return ready4;
+}
+async function requireReady004(req, res, next) {
+  if (await isReady004()) return next();
+  res.status(503).json({ error: 'The digital Bookshop is not set up yet: database migration 004 has not been applied. See docs/DIGITAL_BOOKSHOP_GUIDE.md.' });
+}
+
+module.exports = { check, isReady, requireReady, isReady003, requireReady003, isReady004, requireReady004 };

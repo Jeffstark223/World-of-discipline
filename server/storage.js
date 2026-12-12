@@ -122,7 +122,7 @@ async function initPrivate() {
   if (mode() === 'local') { fs.mkdirSync(config.privateDir, { recursive: true }); privateReady = true; return; }
   const { data } = await supa().storage.getBucket(config.privateBucket);
   if (data) {
-    if (data.public) console.warn(`[storage] Bucket "${config.privateBucket}" is PUBLIC. Confidential Secretariat files should be private: Supabase -> Storage -> ${config.privateBucket} -> Edit bucket -> turn "Public bucket" OFF.`);
+    if (data.public) throw new Error(`[storage] Refusing to store confidential files or digital books because bucket "${config.privateBucket}" is PUBLIC. In Supabase → Storage → ${config.privateBucket} → Edit bucket, turn OFF "Public bucket" first.`);
   } else {
     const c = await supa().storage.createBucket(config.privateBucket, { public: false });
     if (c.error && !/already exists|duplicate/i.test(c.error.message || '')) throw new Error(`Could not create the private storage bucket "${config.privateBucket}": ${c.error.message}`);
