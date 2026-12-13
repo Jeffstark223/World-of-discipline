@@ -59,7 +59,7 @@ pub.post('/read', lookupLimiter, async (req, res) => {
   const row = await db.get(`SELECT a.id, b.title, b.pdf_storage_key, b.pdf_original_name FROM book_access_codes a JOIN books b ON b.id = a.book_id WHERE a.code_hash = $1 AND a.revoked_at IS NULL`, [svc.hashCode(code)]);
   if (!row || !row.pdf_storage_key) throw new HttpError(404, 'That access code is not valid, or the book is temporarily unavailable.');
   const bytes = await storage.getPrivate(row.pdf_storage_key);
-  res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="${safeFileName(row.pdf_original_name || row.title + '.pdf')}"`, 'Cache-Control': 'no-store, private', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
+  res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="${safeFileName(row.pdf_original_name || row.title + '.pdf')}"`, 'Cache-Control': 'no-store, private', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "default-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'" });
   res.send(bytes);
 });
 
