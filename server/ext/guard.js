@@ -65,4 +65,21 @@ async function requireReady004(req, res, next) {
   res.status(503).json({ error: 'The digital Bookshop is not set up yet: database migration 004 has not been applied. See docs/DIGITAL_BOOKSHOP_GUIDE.md.' });
 }
 
-module.exports = { check, isReady, requireReady, isReady003, requireReady003, isReady004, requireReady004 };
+/* Migration 005 adds persistent failed-attempt protection to the digital book reader. */
+let ready5 = false; let last5 = 0;
+async function isReady005() {
+  if (ready5) return true;
+  if (Date.now() - last5 < 10000) return false;
+  last5 = Date.now();
+  try {
+    const r = await db.get(`SELECT to_regclass('book_lookup_attempts') AS a`);
+    ready5 = !!(r && r.a);
+  } catch { ready5 = false; }
+  return ready5;
+}
+async function requireReady005(req, res, next) {
+  if (await isReady005()) return next();
+  res.status(503).json({ error: 'The secure book reader is not set up yet: database migration 005 has not been applied.' });
+}
+
+module.exports = { check, isReady, requireReady, isReady003, requireReady003, isReady004, requireReady004, isReady005, requireReady005 };

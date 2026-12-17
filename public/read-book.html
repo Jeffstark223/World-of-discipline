@@ -1,136 +1,95 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="referrer" content="no-referrer">
-<title>Read Your Book | World of Discipline</title>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>Read Your Book | World of Discipline</title>
 <style>
 *{box-sizing:border-box}
-body{margin:0;background:#f4f7f7;color:#172323;font:16px/1.55 Arial,sans-serif}
-.wrap{width:min(960px,94vw);margin:40px auto}
-.card{background:#fff;border:1px solid #dce7e7;border-radius:16px;padding:24px;box-shadow:0 8px 30px #1533330d}
-h1{margin:0 0 8px;font-family:Georgia,serif}
-p{color:#536363}
+body{margin:0;background:#f4f7f7;color:#172323;font:16px/1.55 Arial,sans-serif;-webkit-text-size-adjust:100%}
+.wrap{width:min(720px,94vw);margin:clamp(16px,5vw,40px) auto}
+.card{background:#fff;border:1px solid #dce7e7;border-radius:16px;padding:clamp(18px,4vw,28px);box-shadow:0 8px 30px #1533330d}
+h1{margin:0 0 8px;font-family:Georgia,serif;font-size:clamp(1.4rem,5vw,1.9rem);line-height:1.2}
+p{color:#536363;margin:0 0 14px}
 .row{display:flex;gap:10px;flex-wrap:wrap}
-input{flex:1;min-width:220px;padding:14px;border:1px solid #cbd8d8;border-radius:8px;font:inherit;letter-spacing:.08em}
-button{padding:13px 22px;border:0;border-radius:8px;background:#2d7d7d;color:#fff;font-weight:700;cursor:pointer}
-button:disabled{opacity:.6;cursor:wait}
+input{flex:1;min-width:0;width:100%;padding:14px;border:1px solid #cbd8d8;border-radius:8px;font:inherit;font-size:16px;letter-spacing:.08em;text-transform:uppercase}
+button{padding:14px 22px;border:0;border-radius:8px;background:#2d7d7d;color:#fff;font:inherit;font-weight:700;cursor:pointer;min-height:48px;-webkit-appearance:none;appearance:none}
+button:disabled{opacity:.6;cursor:default}
+#code{flex:1 1 260px}
+#go{flex:0 0 auto}
+@media (max-width:520px){#go{width:100%}}
 #err{color:#a32626;margin-top:12px}
-#status{margin-top:20px;padding:14px;background:#f1f7f7;border-radius:8px}
-.muted{font-size:13px;color:#718080}
-@media(max-width:600px){
- .wrap{margin:18px auto}
- .card{padding:18px}
- .row{flex-direction:column}
- input,button{width:100%;min-width:0}
-}
-</style>
-</head>
-<body>
-<main class="wrap">
-<section class="card">
+#ok{color:#14563d;margin-top:12px}
+#err:empty,#ok:empty{display:none}
+.muted{font-size:13px;color:#718080;margin-top:16px}
+a{color:#2d7d7d}
+</style></head>
+<body><main class="wrap"><section class="card">
 <h1>Read or recover your book</h1>
-<p>Enter the access code printed on your WOD Bookshop receipt. This page lets you read your book online or recover access on another device.</p>
-
-<form id="f">
+<p>Enter the access code printed on your WOD Bookshop receipt. Your book opens in a new browser tab using your device's own PDF viewer. You can come back to this page to open it again, or to use your code on another device.</p>
+<form id="f" novalidate>
 <div class="row">
-<input id="code" name="code" maxlength="24" minlength="24"
-autocomplete="off" placeholder="24-character access code" required>
+<input id="code" name="code" maxlength="64" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" inputmode="text" enterkeyhint="go" placeholder="10-digit or 24-character access code" aria-label="Book access code" required>
 <button id="go" type="submit">Read / Recover My Book</button>
 </div>
 </form>
-
 <div id="err" role="alert"></div>
-<div id="status" hidden aria-live="polite"></div>
-
+<div id="ok" role="status"></div>
+<p class="muted">This page does not provide a download button. As with any browser-based document, WOD cannot technically prevent screenshots or all forms of copying.</p>
 <p><a href="/bookshop.html">Back to Bookshop</a></p>
-</section>
-</main>
-
+</section></main>
 <script>
-(function(){
-  var f = document.getElementById('f');
-  var go = document.getElementById('go');
-  var codeInput = document.getElementById('code');
-  var err = document.getElementById('err');
-  var status = document.getElementById('status');
-  var busy = false;
+(function () {
+  'use strict';
+  var f = document.getElementById('f'), go = document.getElementById('go'), err = document.getElementById('err'), ok = document.getElementById('ok');
+  var LABEL = 'Read / Recover My Book';
+  var busy = false;      // blocks a second submission while one is in progress
 
-  f.addEventListener('submit', async function(e){
+  function fail(msg, tab) {
+    // never leave an empty or half-loaded tab behind
+    if (tab) { try { tab.close(); } catch (e) { /* ignore */ } }
+    ok.textContent = '';
+    err.textContent = msg;
+  }
+  function done() { busy = false; go.disabled = false; go.textContent = LABEL; }
+
+  f.addEventListener('submit', function (e) {
     e.preventDefault();
+    if (busy) return;
+    err.textContent = ''; ok.textContent = '';
 
-    if(busy) return;
+    var code = document.getElementById('code').value.replace(/\s+/g, '').toUpperCase();
+    if (!/^[0-9]{10}$/.test(code) && !/^[A-F0-9]{24}$/.test(code)) { err.textContent = 'Enter the 10-digit or 24-character access code from your receipt.'; return; }
 
-    err.textContent = '';
-    status.hidden = true;
-    status.textContent = '';
+    // Open the tab NOW, synchronously inside the tap/click, or phone and tablet browsers will treat it as a pop-up and block it.
+    // (It must not use "noopener": we need the handle to send the tab to the book once it has been verified.)
+    var tab = null;
+    try { tab = window.open('', '_blank'); } catch (x) { tab = null; }
+    if (!tab || tab.closed) { err.textContent = 'Your browser blocked the new tab. Please allow pop-ups for this site, then try again.'; return; }
+    try { tab.document.title = 'Opening your book…'; tab.document.body.style.cssText = 'font:16px Arial,sans-serif;padding:24px;color:#172323'; tab.document.body.textContent = 'Checking your access code and opening your book…'; } catch (x) { /* a blank tab is fine */ }
 
-    var code = codeInput.value.trim().toUpperCase();
+    busy = true; go.disabled = true; go.textContent = 'Checking…';
 
-    if(!/^[A-F0-9]{24}$/.test(code)){
-      err.textContent = 'Enter the 24-character code from your receipt.';
-      return;
-    }
-
-    // Open the tab immediately during the user's click.
-    // This helps avoid browser popup blockers.
-    var bookTab = window.open('about:blank', '_blank');
-
-    if(!bookTab){
-      err.textContent = 'Your browser blocked the new tab. Please allow pop-ups for this website and try again.';
-      return;
-    }
-
-    busy = true;
-    go.disabled = true;
-    go.textContent = 'Checking…';
-    status.textContent = 'Verifying your access code and preparing your book…';
-    status.hidden = false;
-
-    try{
-      var response = await fetch('/api/bookshop/read', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({code: code})
-      });
-
-      if(!response.ok){
-        var result = await response.json().catch(function(){
-          return {};
-        });
-        throw new Error(result.error || 'We could not open this book.');
-      }
-
-      var receivedBlob = await response.blob();
-var blob = receivedBlob.type === 'application/pdf'
-  ? receivedBlob
-  : new Blob([receivedBlob], {type: 'application/pdf'});
-
-      if(!blob.size){
-        throw new Error('The book file appears to be empty. Please contact the Bookshop Secretariat.');
-      }
-
-      var pdfUrl = URL.createObjectURL(blob);
-
-      // Keep the Blob URL alive while the new tab is reading it.
-      bookTab.location.href = pdfUrl;
-
-      status.textContent = 'Your book has been opened in a new tab. If it does not appear, check your browser tabs.';
-    }catch(error){
-      try{
-        bookTab.close();
-      }catch(closeError){}
-
-      err.textContent = error.message || 'Something went wrong while opening your book.';
-      status.hidden = true;
-    }finally{
-      busy = false;
-      go.disabled = false;
-      go.textContent = 'Read / Recover My Book';
-    }
+    fetch('/api/bookshop/read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: code }) })
+      .then(function (r) {
+        if (!r.ok) {
+          // the server's own message (invalid code, payment not verified, book unavailable...) is shown as it is
+          return r.json().catch(function () { return {}; }).then(function (j) { throw new Error(j.error || 'We could not open this book. Please check your code and try again.'); });
+        }
+        return r.blob();
+      })
+      .then(function (blob) {
+        if (!blob || !blob.size || !/pdf/i.test(blob.type || '')) throw new Error('We could not retrieve the book file. Please try again in a moment.');
+        var url = URL.createObjectURL(blob);
+        // the PDF becomes the tab's own top-level document, so the device's native PDF viewer shows it (no iframe)
+        tab.location.replace(url + '#toolbar=0&navpanes=0');
+        ok.textContent = 'Your book has been opened in a new tab. If you cannot see it, check your open tabs. You can enter a code here again at any time.';
+      })
+      .catch(function (x) {
+        var offline = x && x.name === 'TypeError'; // fetch() itself failed: no connection
+        fail(offline ? 'We could not reach the server. Please check your internet connection and try again.' : (x && x.message) || 'We could not open this book. Please try again.', tab);
+      })
+      .then(done, done);
   });
+
 })();
-</script>
-</body>
-</html>
+</script></body></html>

@@ -292,8 +292,27 @@ pay.registerKind('bookshop', {
       for (const item of items) {
         const exists = await t.get('SELECT id FROM book_access_codes WHERE order_id = $1 AND book_id = $2', [o.id, item.book_id]);
         if (!exists) {
-          const code = crypto.randomBytes(12).toString('hex').toUpperCase();
-          await t.run('INSERT INTO book_access_codes (order_id, book_id, code_hash, code_ciphertext) VALUES ($1,$2,$3,$4)', [o.id, item.book_id, hashCode(code), encryptCode(code)]);
+          let inserted = null;
+
+          // Generate a unique 10-digit numeric access code.
+          for (let attempt = 0; attempt < 10 && !inserted; attempt++) {
+            const code = crypto.randomInt(0, 10000000000)
+              .toString()
+              .padStart(10, '0');
+
+            inserted = await t.get(
+              `INSERT INTO book_access_codes
+               (order_id, book_id, code_hash, code_ciphertext)
+               VALUES ($1, $2, $3, $4)
+               ON CONFLICT (code_hash) DO NOTHING
+               RETURNING id`,
+              [o.id, item.book_id, hashCode(code), encryptCode(code)]
+            );
+          }
+
+          if (!inserted) {
+            throw new Error('Could not generate a unique book access code. Please retry payment verification.');
+          }
         }
       }
       await t.run(`UPDATE book_orders SET status = 'paid', payment_status = 'paid', stock_state = 'deducted', paid_at = now(), updated_at = now() WHERE id = $1`, [o.id]);
@@ -335,7 +354,7 @@ pay.registerKind('bookshop', {
     const o = await orderOf(p);
     const access = p.status === 'successful' && o.fulfilment === 'digital' && await guard.isReady004() ? await db.all(`SELECT a.code_ciphertext, b.title FROM book_access_codes a JOIN books b ON b.id = a.book_id WHERE a.order_id = $1 AND a.revoked_at IS NULL ORDER BY a.id`, [o.id]) : [];
     return { title: `${o.fulfilment === 'digital' ? 'Digital book purchase' : 'Bookshop order'} ${o.reference}`, subject_reference: o.reference, order_status: o.status, fulfilment: o.fulfilment, items: await itemsOf(o.id), total_minor: o.total_minor,
-      access_codes: access.map((a) => ({ title: a.title, code: decryptCode(a.code_ciphertext) })),
+      access_codes: access.map((a) => ({ title: a.title, code: formatAccessCode(decryptCode(a.code_ciphertext)) })),
       message: p.status === 'successful' ? (o.fulfilment === 'digital' ? 'Your payment has been confirmed. Your book access code is below. Keep it safe to recover your book on another device.' : 'Thank you! Your order has been received and paid for.') : '' };
   },
   async payer(p) { const o = await orderOf(p); return { name: o.customer_name, email: o.email, phone: o.phone }; },
@@ -344,9 +363,13 @@ pay.registerKind('bookshop', {
     const o = await orderOf(p); const items = await itemsOf(o.id);
     const lines = items.map((i) => ({ label: i.title, quantity: i.quantity, unit_minor: i.unit_price_minor, amount_minor: i.unit_price_minor * i.quantity }));
     const access = o.fulfilment === 'digital' && await guard.isReady004() ? await db.all(`SELECT a.code_ciphertext, b.title FROM book_access_codes a JOIN books b ON b.id = a.book_id WHERE a.order_id = $1 AND a.revoked_at IS NULL ORDER BY a.id`, [o.id]) : [];
-    return { description: `${o.fulfilment === 'digital' ? 'Digital book purchase' : 'Bookshop order'} ${o.reference}`, payer_name: o.customer_name, payer_email: o.email, payer_phone: o.phone, lines, subject_reference: o.reference, fulfilment: o.fulfilment, access_codes: p.status === 'successful' ? access.map((a) => ({ title: a.title, code: decryptCode(a.code_ciphertext) })) : [] };
+    return { description: `${o.fulfilment === 'digital' ? 'Digital book purchase' : 'Bookshop order'} ${o.reference}`, payer_name: o.customer_name, payer_email: o.email, payer_phone: o.phone, lines, subject_reference: o.reference, fulfilment: o.fulfilment, access_codes: p.status === 'successful' ? access.map((a) => ({ title: a.title, code: formatAccessCode(decryptCode(a.code_ciphertext)) })) : [] };
   },
 });
+
+function formatAccessCode(code) {
+  return /^[0-9]{10}$/.test(code) ? code.slice(0, 5) + ' ' + code.slice(5) : code;
+}
 
 module.exports = {
   getShopSettings, saveShopSettings, createBook, updateBook, adjustStock, removeBook, publicBook, validateCart, checkout, releaseExpired, orderAction, ORDER_FLOW, hashCode,

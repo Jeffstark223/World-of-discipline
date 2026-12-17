@@ -6,13 +6,14 @@ const db = require('../../db');
 const storage = require('../../storage');
 const { config } = require('../../config');
 const { HttpError, like, toId, isDate } = require('../../lib');
-const { requireAuth } = require('../../middleware');
+const { requireAuth, clientIp } = require('../../middleware');
 const { baseUrl, pageParams, sameToken } = require('../util');
 const { sendCSV } = require('../csv');
 const { submitLimiter, lookupLimiter } = require('../limits');
 const { audit, adminActor } = require('../audit');
 const pay = require('../payments/service');
 const svc = require('./service');
+const guard = require('../guard');
 const pdfUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: Math.min(config.maxDocMB || 20, 45) * 1024 * 1024, files: 1 } });
 const safeFileName = (name) => require('path').basename(String(name || 'book.pdf')).replace(/[^\w.\- ]+/g, '_').slice(0, 120) || 'book.pdf';
 
@@ -53,13 +54,66 @@ pub.get('/settings', lookupLimiter, async (req, res) => {
 });
 
 /* Access codes are recovery credentials. The original PDF is never exposed as a public Storage URL. */
-pub.post('/read', lookupLimiter, async (req, res) => {
-  const code = String(req.body && req.body.code || '').trim().toUpperCase();
-  if (!/^[A-F0-9]{24}$/.test(code)) throw new HttpError(400, 'Enter the 24-character book access code from your receipt.');
-  const row = await db.get(`SELECT a.id, b.title, b.pdf_storage_key, b.pdf_original_name FROM book_access_codes a JOIN books b ON b.id = a.book_id WHERE a.code_hash = $1 AND a.revoked_at IS NULL`, [svc.hashCode(code)]);
-  if (!row || !row.pdf_storage_key) throw new HttpError(404, 'That access code is not valid, or the book is temporarily unavailable.');
+async function checkBookLookupAttempts(code, req) {
+  const ip = clientIp(req) || 'unknown';
+  const referenceKey = crypto.createHash('sha256').update(code).digest('hex').slice(0, 16);
+
+  const [ipCount, codeCount] = await Promise.all([
+    db.get(`SELECT COUNT(*)::int AS c FROM book_lookup_attempts WHERE ip = $1 AND created_at > now() - interval '15 minutes'`, [ip]),
+    db.get(`SELECT COUNT(*)::int AS c FROM book_lookup_attempts WHERE reference_key = $1 AND created_at > now() - interval '15 minutes'`, [referenceKey]),
+  ]);
+
+  if ((ipCount && ipCount.c >= 10) || (codeCount && codeCount.c >= 6)) {
+    throw new HttpError(429, 'Too many unsuccessful attempts. Please wait about 15 minutes before trying again.');
+  }
+
+  return async function recordFailure() {
+    await db.run(
+      'INSERT INTO book_lookup_attempts (reference_key, ip) VALUES ($1, $2)',
+      [referenceKey, ip]
+    );
+  };
+}
+
+pub.post('/read', lookupLimiter, guard.requireReady005, async (req, res) => {
+  // Remove spaces so printed codes such as 12345 67890 work on phones.
+  // Bound the candidate length before hashing; never store the raw code.
+  const code = String(req.body && req.body.code || '')
+    .slice(0, 64)
+    .replace(/\s+/g, '')
+    .toUpperCase();
+
+  const recordFailure = await checkBookLookupAttempts(code, req);
+  const validNewCode = /^\d{10}$/.test(code);
+  const validLegacyCode = /^[A-F0-9]{24}$/.test(code);
+
+  if (!validNewCode && !validLegacyCode) {
+    await recordFailure();
+    throw new HttpError(404, 'That access code is not valid, or the book is temporarily unavailable.');
+  }
+
+  const row = await db.get(
+    `SELECT a.id, b.title, b.pdf_storage_key, b.pdf_original_name
+     FROM book_access_codes a
+     JOIN books b ON b.id = a.book_id
+     WHERE a.code_hash = $1 AND a.revoked_at IS NULL`,
+    [svc.hashCode(code)]
+  );
+
+  if (!row || !row.pdf_storage_key) {
+    await recordFailure();
+    throw new HttpError(404, 'That access code is not valid, or the book is temporarily unavailable.');
+  }
+
   const bytes = await storage.getPrivate(row.pdf_storage_key);
-  res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="${safeFileName(row.pdf_original_name || row.title + '.pdf')}"`, 'Cache-Control': 'no-store, private', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "default-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'" });
+  res.set({
+    'Content-Type': 'application/pdf',
+    'Content-Disposition': `inline; filename="${safeFileName(row.pdf_original_name || row.title + '.pdf')}"`,
+    'Cache-Control': 'no-store, private',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'Content-Security-Policy': "default-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'"
+  });
   res.send(bytes);
 });
 
